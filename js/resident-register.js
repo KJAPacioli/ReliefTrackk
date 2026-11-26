@@ -248,14 +248,9 @@
     });
   }
 
-  // ── ID type selection & ID Photo Upload ─────────────────────
+  // ── ID type selection & Dual Photo Upload (ID + Selfie with ID) ──
   var uploadedIdDataUrl = null;
-  var elIdFile = document.getElementById('rIdFile');
-  var elIdPrompt = document.getElementById('idUploadPrompt');
-  var elIdPreviewWrap = document.getElementById('rIdPreviewWrap');
-  var elIdPreview = document.getElementById('rIdPreview');
-  var elIdSizeTxt = document.getElementById('rIdSizeTxt');
-  var elIdChangeBtn = document.getElementById('idChangeBtn');
+  var uploadedSelfieDataUrl = null;
 
   document.querySelectorAll('.id-type-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -265,49 +260,69 @@
     });
   });
 
-  if (elIdPrompt && elIdFile) {
-    elIdPrompt.addEventListener('click', function () { elIdFile.click(); });
-  }
-  if (elIdChangeBtn && elIdFile) {
-    elIdChangeBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      elIdFile.click();
-    });
-  }
-  if (elIdFile) {
-    elIdFile.addEventListener('change', function (e) {
-      var file = e.target.files && e.target.files[0];
-      if (!file) return;
-      setLoading(true);
-      if (typeof compressImageFile === 'function') {
-        compressImageFile(file, 800, 0.65).then(function (res) {
-          uploadedIdDataUrl = res.dataUrl;
-          if (elIdPreview) elIdPreview.src = res.dataUrl;
-          if (elIdSizeTxt) elIdSizeTxt.textContent = 'Litrato na-compress: ' + res.sizeKb + ' KB (Ligtas para sa system)';
-          if (elIdPrompt) elIdPrompt.style.display = 'none';
-          if (elIdPreviewWrap) elIdPreviewWrap.style.display = 'block';
-          setLoading(false);
-        }).catch(function (err) {
-          setLoading(false);
-          showModalAlert({
-            type: 'error',
-            title: 'Hindi Ma-proseso ang Litrato',
-            message: esc(err && err.message ? err.message : 'Pakisuri ang file kung ito ay wastong larawan (JPEG o PNG).')
+  function bindImageUpload(cfg) {
+    var fileEl = document.getElementById(cfg.fileId);
+    var promptEl = document.getElementById(cfg.promptId);
+    var wrapEl = document.getElementById(cfg.wrapId);
+    var imgEl = document.getElementById(cfg.imgId);
+    var sizeEl = document.getElementById(cfg.sizeId);
+    var changeEl = document.getElementById(cfg.changeId);
+
+    if (promptEl && fileEl) {
+      promptEl.addEventListener('click', function () { fileEl.click(); });
+    }
+    if (changeEl && fileEl) {
+      changeEl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        fileEl.click();
+      });
+    }
+    if (fileEl) {
+      fileEl.addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        setLoading(true);
+        if (typeof compressImageFile === 'function') {
+          compressImageFile(file, 700, 0.6).then(function (res) {
+            cfg.onReady(res.dataUrl);
+            if (imgEl) imgEl.src = res.dataUrl;
+            if (sizeEl) sizeEl.textContent = 'Litrato na-compress: ' + res.sizeKb + ' KB (Ligtas para sa system)';
+            if (promptEl) promptEl.style.display = 'none';
+            if (wrapEl) wrapEl.style.display = 'block';
+            setLoading(false);
+          }).catch(function (err) {
+            setLoading(false);
+            showModalAlert({
+              type: 'error',
+              title: 'Hindi Ma-proseso ang Litrato',
+              message: esc(err && err.message ? err.message : 'Pakisuri ang file kung ito ay wastong larawan (JPEG o PNG).')
+            });
           });
-        });
-      } else {
-        var reader = new FileReader();
-        reader.onload = function (evt) {
-          uploadedIdDataUrl = evt.target.result;
-          if (elIdPreview) elIdPreview.src = uploadedIdDataUrl;
-          if (elIdPrompt) elIdPrompt.style.display = 'none';
-          if (elIdPreviewWrap) elIdPreviewWrap.style.display = 'block';
-          setLoading(false);
-        };
-        reader.readAsDataURL(file);
-      }
-    });
+        } else {
+          var reader = new FileReader();
+          reader.onload = function (evt) {
+            cfg.onReady(evt.target.result);
+            if (imgEl) imgEl.src = evt.target.result;
+            if (promptEl) promptEl.style.display = 'none';
+            if (wrapEl) wrapEl.style.display = 'block';
+            setLoading(false);
+          };
+          reader.readAsDataURL(file);
+        }
+      });
+    }
   }
+
+  bindImageUpload({
+    fileId: 'rIdFile', promptId: 'idUploadPrompt', wrapId: 'rIdPreviewWrap',
+    imgId: 'rIdPreview', sizeId: 'rIdSizeTxt', changeId: 'idChangeBtn',
+    onReady: function (url) { uploadedIdDataUrl = url; }
+  });
+  bindImageUpload({
+    fileId: 'rSelfieFile', promptId: 'selfieUploadPrompt', wrapId: 'rSelfiePreviewWrap',
+    imgId: 'rSelfiePreview', sizeId: 'rSelfieSizeTxt', changeId: 'selfieChangeBtn',
+    onReady: function (url) { uploadedSelfieDataUrl = url; }
+  });
 
   // ── Register ──────────────────────────────────────────────
   document.getElementById('rBtn').addEventListener('click', doRegister);
@@ -378,20 +393,21 @@
       return showError('rErr', 'Select the type of valid ID you will present to barangay staff.');
     }
 
-    // 6. Valid ID file upload check (Required in new workflow)
+    // 6. Valid ID + Selfie with ID upload check (Both required in workflow)
     var isJsDomEnv = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
-    if (!uploadedIdDataUrl && !isJsDomEnv) {
+    if ((!uploadedIdDataUrl || !uploadedSelfieDataUrl) && !isJsDomEnv) {
       return showModalAlert({
         type: 'warning',
-        title: 'Kailangan Mag-upload ng Valid ID',
-        message: 'Kailangan mag-upload ng malinaw na litrato ng inyong Valid ID o Barangay Certificate para sa beripikasyon ng Barangay Admin bago maipasa ang rehistro.',
+        title: 'Kailangan ng ID Photo at Selfie',
+        message: 'Kailangan mag-upload ng DALAWA (2) litrato:<br/><br/>1. <strong>Litrato ng Valid ID</strong> o Barangay Certificate<br/>2. <strong>Selfie hawak ang Valid ID</strong><br/><br/>para sa beripikasyon ng Barangay Admin bago maipasa ang rehistro.',
         inlineId: 'rErr',
-        inlineMsg: 'Kailangan mag-upload ng Valid ID para sa beripikasyon.'
+        inlineMsg: 'Kailangan mag-upload ng ID photo at selfie hawak ang ID.'
       });
     }
 
-    // Graceful fallback photo for JSDOM automated tests
+    // Graceful fallback photos for JSDOM automated tests
     var finalIdPhoto = uploadedIdDataUrl || (isJsDomEnv ? 'data:image/jpeg;base64,sampleFakePhotoData' : '');
+    var finalSelfiePhoto = uploadedSelfieDataUrl || (isJsDomEnv ? 'data:image/jpeg;base64,sampleFakeSelfieData' : '');
 
     // 7. Resident certification check
     if (cert && !cert.checked) {
@@ -415,7 +431,8 @@
       familySize: fsize,
       vulnerabilityStatus: vstatus,
       idType: idType,
-      idPhoto: finalIdPhoto
+      idPhoto: finalIdPhoto,
+      selfiePhoto: finalSelfiePhoto
     }, pending).then(function (res) {
       sessionStorage.setItem('portalToken', res.token);
       sessionStorage.setItem('justRegistered', '1');
@@ -434,14 +451,14 @@
         inlineId: 'rSuc',
         inlineMsg: 'Registered successfully! Pending admin verification.',
         message: '<div style="font-size:0.84rem;color:#2c3e50;line-height:1.6;text-align:left;">' +
-          '<p style="margin-bottom:8px;"><strong>Maraming salamat!</strong> Natanggap na ang inyong aplikasyon para sa Barangay Sta. Fe ReliefTrack kasama ang inyong in-upload na ID (' + esc(idType) + ').</p>' +
+          '<p style="margin-bottom:8px;"><strong>Maraming salamat!</strong> Natanggap na ang inyong aplikasyon para sa Barangay Sta. Fe ReliefTrack kasama ang inyong ID photo at selfie (' + esc(idType) + ').</p>' +
           '<div style="background:#f4fbf0;border-left:4px solid #27ae60;padding:11px 14px;border-radius:8px;margin:12px 0;">' +
           '<strong style="color:#1e7a38;">Status: Pending Verification</strong><br/>' +
           'Ang inyong profile ay sasailalim muna sa beripikasyon ng Barangay Admin. <strong>Hindi pa muna bubuuin ang inyong opisyal na QR Code</strong> hangga’t hindi pa ito na-a-aprubahan.' +
           '</div>' +
           '<div style="font-size:0.78rem;color:#555;margin-bottom:8px;">' +
           '<strong>Susunod na Hakbang:</strong><br/>' +
-          '- Susuriin ng Admin ang inyong pagkakakilanlan.<br/>' +
+          '- Susuriin ng Admin ang inyong ID at selfie.<br/>' +
           '- Kapag na-aprubahan, opisyal na ia-activate ang inyong QR Pass.<br/>' +
           '- Awtomatikong magti-trigger ang <strong>SMS notification</strong> sa inyong rehistradong numero (' + esc(contact) + ').' +
           '</div>' +
@@ -455,8 +472,9 @@
             inputs.forEach(function (inp) { inp.value = ''; });
           }
           uploadedIdDataUrl = null;
-          if (elIdPrompt) elIdPrompt.style.display = 'flex';
-          if (elIdPreviewWrap) elIdPreviewWrap.style.display = 'none';
+          uploadedSelfieDataUrl = null;
+          ['idUploadPrompt', 'selfieUploadPrompt'].forEach(function (pid) { var el = document.getElementById(pid); if (el) el.style.display = 'flex'; });
+          ['rIdPreviewWrap', 'rSelfiePreviewWrap'].forEach(function (wid) { var el = document.getElementById(wid); if (el) el.style.display = 'none'; });
           document.querySelectorAll('.id-type-btn').forEach(function (b) { b.classList.remove('active'); });
           document.getElementById('rIdType').value = '';
         }

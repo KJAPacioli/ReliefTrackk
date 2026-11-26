@@ -326,20 +326,31 @@
 
 <!-- ── ID Verification Modal ── -->
 <div class="modal-overlay" id="idModal">
-  <div class="modal-box" style="max-width:520px;">
-    <div class="modal-title">View ID Details</div>
-    <div class="modal-sub">Review the resident's submitted ID photo and household information.</div>
-    <div class="instr-box" id="modalInstr">Check that the <strong>name, photo, and address</strong> match this household record. Close this window and click <strong>Approve &amp; Generate QR</strong> in the queue to approve, or reject below if invalid.</div>
+  <div class="modal-box" style="max-width:640px;">
+    <div class="modal-title">View ID &amp; Selfie Verification</div>
+    <div class="modal-sub">Review both the submitted Valid ID photo and the Selfie holding the ID.</div>
+    <div class="instr-box" id="modalInstr">Check that the <strong>face in the selfie, ID photo, name, and address</strong> match this household record. Close this window and click <strong>Approve &amp; Generate QR</strong> in the queue to approve, or reject below if unclear.</div>
     
-    <!-- ID Photo Display (if submitted) -->
-    <div id="modalIdImgWrap" style="text-align:center;margin-bottom:14px;display:none;">
-      <a id="modalIdImgLink" href="" target="_blank" rel="noopener noreferrer" title="Click to view full image">
-        <img id="modalIdImg" src="" alt="Submitted ID Photo" class="modal-id-preview" style="cursor:zoom-in;max-height:220px;border:1px solid rgba(110,194,71,.4);"/>
-      </a>
-      <div style="font-size:.65rem;color:var(--text-muted);margin-top:4px;">Click photo to open full resolution in new tab</div>
+    <!-- ID & Selfie Photos Display (if submitted) -->
+    <div class="modal-photos-grid" id="modalPhotosGrid" style="display:none;">
+      <div class="modal-photo-card" id="modalIdImgWrap" style="display:none;">
+        <div class="modal-photo-label">Valid ID Photo</div>
+        <a id="modalIdImgLink" href="" target="_blank" rel="noopener noreferrer" title="Click to view full ID image">
+          <img id="modalIdImg" src="" alt="Submitted ID Photo" class="modal-id-preview" style="cursor:zoom-in;max-height:200px;width:100%;object-fit:contain;border:1px solid rgba(110,194,71,.4);"/>
+        </a>
+        <div style="font-size:.63rem;color:var(--text-muted);margin-top:4px;">Click photo to zoom</div>
+      </div>
+      <div class="modal-photo-card" id="modalSelfieImgWrap" style="display:none;">
+        <div class="modal-photo-label">Selfie Holding ID</div>
+        <a id="modalSelfieImgLink" href="" target="_blank" rel="noopener noreferrer" title="Click to view full selfie image">
+          <img id="modalSelfieImg" src="" alt="Submitted Selfie with ID" class="modal-id-preview" style="cursor:zoom-in;max-height:200px;width:100%;object-fit:contain;border:1px solid rgba(110,194,71,.4);"/>
+        </a>
+        <div style="font-size:.63rem;color:var(--text-muted);margin-top:4px;">Click photo to zoom</div>
+      </div>
     </div>
     
     <div class="modal-info-row"><span class="modal-info-label">Name</span><span class="modal-info-val" id="modalName">—</span></div>
+    <div class="modal-info-row"><span class="modal-info-label">Address</span><span class="modal-info-val" id="modalAddress">—</span></div>
     <div class="modal-info-row"><span class="modal-info-label">ID Type</span><span class="modal-info-val" id="modalIdType">—</span></div>
     <div class="modal-info-row"><span class="modal-info-label">Category</span><span class="modal-info-val" id="modalCategory">—</span></div>
     <div class="modal-info-row"><span class="modal-info-label">Status</span><span class="modal-info-val" id="modalIdStatus">—</span></div>
@@ -561,7 +572,7 @@
         <button class="tbn mk" id="filterSenior">Senior</button>
       </div>
       <div class="tw">
-        <table><thead><tr><th>#</th><th>Name / Purok</th><th>Family</th><th>Category</th><th>🪪 ID</th><th>Eligibility</th><th>This Event</th><th>Contact</th><th>Registered</th><th>Actions</th></tr></thead>
+        <table><thead><tr><th>#</th><th>Name &amp; Address</th><th>Family</th><th>Category</th><th>🪪 ID</th><th>Eligibility</th><th>This Event</th><th>Contact</th><th>Registered</th><th>Actions</th></tr></thead>
         <tbody id="resTbody"><tr class="es"><td colspan="10">Loading...</td></tr></tbody>
         </table>
       </div>

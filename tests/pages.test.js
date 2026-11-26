@@ -150,6 +150,8 @@ const SEED = () => ({
     assert.ok(!p.d.getElementById('fCode'), 'no recovery-code field on the page');
     assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'has ID photo upload');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rSelfieFile"'), 'has Selfie with ID upload');
+    assert.ok(p.fb.getAt('residents/' + Object.keys(p.fb.getAt('residents'))[0] + '/selfiePhoto'), 'saves selfiePhoto');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="alertModal"'), 'has custom alert modal');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreetSelect"'), 'has standardized street dropdown');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('+63'), 'has +63 phone prefix');
@@ -302,6 +304,7 @@ const SEED = () => ({
       idVerified: false,
       eligible: false,
       idPhoto: 'data:image/jpeg;base64,sampleFakePhotoData',
+      selfiePhoto: 'data:image/jpeg;base64,sampleFakeSelfieData',
       idPhotoStatus: 'pending',
       idPhotoSubmittedAt: Date.now(),
       registeredAt: Date.now()
@@ -309,14 +312,19 @@ const SEED = () => ({
     const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
     await wait(300);
 
-    // Check that ID Verification queue AND Pending Verifications queue render Elena Ramos
+    // Check that Beneficiaries table shows full resident address and View ID modal renders both photos
     const queueTbody = p.d.getElementById('idVerifyTbody');
     const pvTbody = p.d.getElementById('pendingVerifTbody');
+    assert.ok(p.d.getElementById('resTbody').textContent.includes('2 Side St'), 'Beneficiaries table shows full address');
     assert.ok(queueTbody.textContent.includes('Elena Ramos'));
     assert.ok(queueTbody.textContent.includes('Senior ID'));
     assert.strictEqual(p.d.getElementById('idVerifyBadge').textContent, '1 pending');
     assert.ok(pvTbody.textContent.includes('Elena Ramos'));
     assert.strictEqual(p.d.getElementById('modalVerifyBtn'), null, 'redundant Mark ID Verified removed from View ID modal');
+    pvTbody.querySelector('[data-act="verify"]').click();
+    assert.strictEqual(p.d.getElementById('modalAddress').textContent, 'Purok 5', 'View ID modal displays resident address');
+    assert.strictEqual(p.d.getElementById('modalSelfieImgWrap').style.display, 'block', 'View ID modal displays Selfie with ID');
+    p.d.getElementById('modalCloseBtn').click();
 
     // Click Approve & Generate QR from Pending Verifications queue
     const approveIdBtn = pvTbody.querySelector('[data-act="approveId"]');

@@ -260,8 +260,8 @@
                 </div>
 
                 <!-- ID File Upload Dropzone -->
-                <div class="fg" style="margin-bottom:0;">
-                  <label class="fl" for="rIdFile">2. Mag-upload ng Litrato ng Valid ID o Brgy. Certificate *</label>
+                <div class="fg" style="margin-bottom:12px;">
+                  <label class="fl" for="rIdFile">2. Mag-upload ng Litrato ng Valid ID o Brgy. Certificate (ID Photo) *</label>
                   <div class="id-upload-dropzone" id="idDropzone">
                     <input type="file" id="rIdFile" accept="image/*" style="display:none;" />
                     <div class="id-upload-prompt" id="idUploadPrompt">
@@ -269,7 +269,7 @@
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
                       </svg>
                       <span class="upload-text">Pindutin upang mag-upload ng Litrato ng ID</span>
-                      <span class="upload-sub">Litrato o scan ng Valid ID o Barangay Certificate (JPG, PNG, WebP)</span>
+                      <span class="upload-sub">Malinaw na litrato ng mismong Valid ID o Barangay Certificate (JPG, PNG, WebP)</span>
                     </div>
                     <div class="id-preview-wrap" id="rIdPreviewWrap">
                       <img id="rIdPreview" class="id-preview-img" alt="Preview ng ID" />
@@ -279,7 +279,29 @@
                       </div>
                     </div>
                   </div>
-                  <div class="field-hint">Kailangan mag-upload ng malinaw na litrato para sa beripikasyon ng Barangay Admin.</div>
+                </div>
+
+                <!-- Selfie with ID Upload Dropzone -->
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="fl" for="rSelfieFile">3. Mag-upload ng Selfie kasama ang Valid ID (Selfie with ID) *</label>
+                  <div class="id-upload-dropzone" id="selfieDropzone">
+                    <input type="file" id="rSelfieFile" accept="image/*" style="display:none;" />
+                    <div class="id-upload-prompt" id="selfieUploadPrompt">
+                      <svg class="upload-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>
+                      </svg>
+                      <span class="upload-text">Pindutin upang mag-upload ng Selfie hawak ang ID</span>
+                      <span class="upload-sub">Kumuha ng selfie kung saan kitang-kita ang inyong mukha at ang hawak na Valid ID</span>
+                    </div>
+                    <div class="id-preview-wrap" id="rSelfiePreviewWrap">
+                      <img id="rSelfiePreview" class="id-preview-img" alt="Preview ng Selfie kasama ang ID" />
+                      <div class="id-preview-meta">
+                        <span id="rSelfieSizeTxt" class="id-size-badge">Nakahanda na ang Selfie</span>
+                        <button type="button" class="id-change-btn" id="selfieChangeBtn">Palitan</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field-hint">Kailangan mag-upload ng parehong litrato (ID Photo at Selfie hawak ang ID) upang makumpirma ng Barangay Admin na kayo ang may-ari ng ID.</div>
                 </div>
               </div>
 
@@ -290,7 +312,7 @@
                 </div>
                 <div style="font-size:.7rem;color:var(--text-pale);line-height:1.5;margin-bottom:12px;">
                   [1] Ang bawat sambahayan sa Barangay Sta. Fe ay may isang (1) opisyal na QR pass lamang.<br />
-                  [2] <strong>Admin Verification Gate:</strong> Sasailalim muna sa beripikasyon ng Barangay Admin ang inyong ID at rehistro bago maging aprubado.<br />
+                  [2] <strong>Admin Verification Gate:</strong> Kailangan ang malinaw na litrato ng ID at selfie hawak ang ID para sa beripikasyon ng Barangay Admin bago ma-aprubahan.<br />
                   [3] Kapag na-aprubahan na, opisyal na bubuuin ang inyong QR Pass at makakatanggap kayo ng SMS notification.
                 </div>
                 <div

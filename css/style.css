@@ -568,6 +568,11 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 
 /* Pending Verifications Responsive Queue */
 .pv-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pv-thumbs{display:inline-flex;gap:5px;flex-wrap:wrap;align-items:center}
+.modal-photos-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.modal-photo-card{background:#f8fcf5;border:1px solid #cfe3bd;border-radius:10px;padding:8px;text-align:center}
+.modal-photo-label{font-size:.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.7px;color:var(--g2);margin-bottom:6px}
+@media(max-width:560px){.modal-photos-grid{grid-template-columns:1fr}}
 .pv-table{width:100%}
 @media(max-width:760px){
   .pv-table,.pv-table tbody,.pv-table tr,.pv-table td{display:block;width:100%}

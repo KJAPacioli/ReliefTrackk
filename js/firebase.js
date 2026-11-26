@@ -364,6 +364,10 @@ function registerResident(data, pending) {
       resident.idPhoto = data.idPhoto;
       resident.idPhotoSubmittedAt = SERVER_TS;
     }
+    if (data.selfiePhoto) {
+      resident.selfiePhoto = data.selfiePhoto;
+      if (!resident.idPhotoSubmittedAt) resident.idPhotoSubmittedAt = SERVER_TS;
+    }
     var portal = portalProjection(resident); portal.registeredAt = SERVER_TS;
     portal.idPhotoStatus = resident.idPhotoStatus;
     var up = {};

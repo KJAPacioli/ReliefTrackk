@@ -139,6 +139,9 @@
         "idPhoto": {
           ".validate": "newData.isString() && newData.val().length <= 250000"
         },
+        "selfiePhoto": {
+          ".validate": "newData.isString() && newData.val().length <= 250000"
+        },
         "idPhotoStatus": {
           ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'pending' || newData.val() === 'verified' || newData.val() === 'rejected')"
         },

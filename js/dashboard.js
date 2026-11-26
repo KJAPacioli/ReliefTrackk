@@ -288,6 +288,19 @@
     });
     function actBtn(act, id, label, style, cls) { return '<button class="tbn' + (cls ? ' ' + cls : '') + '"' + (style ? ' style="' + style + '"' : '') + ' data-act="' + act + '" data-id="' + esc(id) + '">' + label + '</button>'; }
 
+    function residentAddrLine(r) {
+      var addr = r.address ? esc(r.address) : '';
+      var pur = r.purok ? esc(r.purok) : '';
+      if (addr && pur && addr.toLowerCase().indexOf(pur.toLowerCase()) === -1) return pur + ' · ' + addr;
+      return addr || pur || '—';
+    }
+    function photoThumbsHtml(r, w, h) {
+      var out = [];
+      if (r.idPhoto) out.push('<img src="' + esc(r.idPhoto) + '" style="height:' + h + 'px;width:' + w + 'px;object-fit:cover;border-radius:5px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="ID Photo — click to review"/>');
+      if (r.selfiePhoto) out.push('<img src="' + esc(r.selfiePhoto) + '" style="height:' + h + 'px;width:' + w + 'px;object-fit:cover;border-radius:5px;cursor:pointer;border:1px solid #8ec8ea;" data-act="verify" data-id="' + esc(r.id) + '" title="Selfie with ID — click to review"/>');
+      return out.length ? '<div class="pv-thumbs">' + out.join('') + '</div>' : '<span style="font-size:.68rem;color:var(--text-muted);">Walang litrato</span>';
+    }
+
     function renderIdVerificationQueue() {
       var tbody = $('idVerifyTbody'), badge = $('idVerifyBadge');
       var pvTbody = $('pendingVerifTbody'), pvBadge = $('pendingVerifBadge'), navBadge = $('navPendingBadge');
@@ -312,12 +325,12 @@
         } else {
           tbody.innerHTML = photoQueue.map(function (r, i) {
             var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
-            var thumb = '<img src="' + esc(r.idPhoto) + '" style="height:36px;width:56px;object-fit:cover;border-radius:4px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="Click to review full photo"/>';
+            var thumb = photoThumbsHtml(r, 52, 36);
             var acts = actBtn('verify', r.id, 'Review ID', 'background:#d4eeff;color:#1a6aaa;') + ' ' +
                        actBtn('approveId', r.id, 'Approve', 'background:#d4f4e0;color:#0e7a35;') + ' ' +
                        actBtn('rejectPhoto', r.id, 'Reject', 'background:#ffeaea;color:#cc3030;');
             return '<tr><td>' + (i + 1) + '</td>' +
-              '<td><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.65rem;color:var(--text-muted);">' + esc(r.purok || r.address || '') + '</span></td>' +
+              '<td><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.65rem;color:var(--text-muted);">' + residentAddrLine(r) + '</span></td>' +
               '<td>' + vst + '</td>' +
               '<td><strong>' + esc(r.idType || 'Valid ID') + '</strong></td>' +
               '<td>' + thumb + '</td>' +
@@ -334,14 +347,14 @@
         } else {
           pvTbody.innerHTML = pendingQueue.map(function (r, i) {
             var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
-            var thumb = r.idPhoto ? '<img src="' + esc(r.idPhoto) + '" style="height:40px;width:62px;object-fit:cover;border-radius:6px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="Click to review full photo"/>' : '<span style="font-size:.68rem;color:var(--text-muted);">Walang litrato</span>';
+            var thumb = photoThumbsHtml(r, 56, 40);
             var acts = '<div class="pv-actions">' +
                        actBtn('verify', r.id, 'View ID', 'background:#d4eeff;color:#1a6aaa;font-weight:700;') +
                        actBtn('approveId', r.id, 'Approve &amp; Generate QR', 'background:#27ae60;color:#fff;font-weight:800;') +
                        actBtn('rejectPhoto', r.id, 'Reject', 'background:#ffeaea;color:#c0392b;font-weight:700;') +
                        '</div>';
             return '<tr><td data-label="#">' + (i + 1) + '</td>' +
-              '<td data-label="Residente"><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.68rem;color:var(--text-muted);">' + esc(r.purok || r.address || '') + '</span><br/><span style="font-size:.68rem;font-weight:700;color:var(--g2);">' + esc(r.contact || '—') + '</span></td>' +
+              '<td data-label="Residente"><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.68rem;color:var(--text-muted);">' + residentAddrLine(r) + '</span><br/><span style="font-size:.68rem;font-weight:700;color:var(--g2);">' + esc(r.contact || '—') + '</span></td>' +
               '<td data-label="Kategorya / ID">' + vst + '<br/><strong style="font-size:.74rem;display:inline-block;margin-top:4px;">' + esc(r.idType || 'Valid ID') + '</strong></td>' +
               '<td data-label="Litrato ng ID">' + thumb + '</td>' +
               '<td data-label="Naisumite / Status"><span style="font-size:.72rem;">' + fmtDate(r.idPhotoSubmittedAt || r.registeredAt) + '</span><br/><span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;margin-top:4px;display:inline-block;">Pending Verification</span></td>' +
@@ -391,7 +404,7 @@
         }
         if (r.eligible && !claimed && canClaim) btns += ' ' + actBtn('mark', r.id, 'Distribute', '', 'mk');
         if (isAdmin) btns += ' ' + actBtn('del', r.id, 'Delete', '', 'dl');
-        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.65rem;color:var(--text-muted);">' + esc(r.purok || '') + '</span></td>' +
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.66rem;color:var(--text-muted);display:inline-block;max-width:240px;line-height:1.35;">' + residentAddrLine(r) + '</span></td>' +
           '<td style="text-align:center;">' + (r.familySize || 1) + '</td><td>' + vst + '</td><td>' + idCell + '</td><td>' + eligCell + '</td><td>' + statusBadge + '</td>' +
           '<td>' + esc(r.contact || '—') + '</td><td>' + fmtDate(r.registeredAt) + '</td><td style="white-space:nowrap;">' + btns + '</td></tr>';
       }).join('');
@@ -402,26 +415,35 @@
       var r = allResidents.find(function (x) { return x.id === id; }); if (!r) return;
       currentModalResId = id;
       $('modalName').textContent = r.name || '—';
+      if ($('modalAddress')) $('modalAddress').textContent = residentAddrLine(r).replace(/<[^>]+>/g, '') || '—';
       $('modalIdType').textContent = r.idType || '— (not specified)';
       $('modalCategory').textContent = VSTATUS[r.vulnerabilityStatus] || 'None';
       $('modalIdStatus').textContent = r.idVerified ? '[✓] Verified' : (r.idPhoto ? 'Photo Submitted — Pending Review' : 'Pending In-Person Verification');
 
-      var imgWrap = $('modalIdImgWrap');
-      var img = $('modalIdImg');
-      var link = $('modalIdImgLink');
-      var rejBtn = $('modalRejectBtn');
-      var instr = $('modalInstr');
+      var photosGrid = $('modalPhotosGrid');
+      var imgWrap = $('modalIdImgWrap'), img = $('modalIdImg'), link = $('modalIdImgLink');
+      var selfieWrap = $('modalSelfieImgWrap'), selfieImg = $('modalSelfieImg'), selfieLink = $('modalSelfieImgLink');
+      var rejBtn = $('modalRejectBtn'), instr = $('modalInstr');
+      var hasAny = !!(r.idPhoto || r.selfiePhoto);
 
+      if (photosGrid) photosGrid.style.display = hasAny ? 'grid' : 'none';
+      if (imgWrap) imgWrap.style.display = r.idPhoto ? 'block' : 'none';
       if (r.idPhoto) {
-        if (imgWrap) imgWrap.style.display = 'block';
         if (img) img.src = r.idPhoto;
         if (link) link.href = r.idPhoto;
+      }
+      if (selfieWrap) selfieWrap.style.display = r.selfiePhoto ? 'block' : 'none';
+      if (r.selfiePhoto) {
+        if (selfieImg) selfieImg.src = r.selfiePhoto;
+        if (selfieLink) selfieLink.href = r.selfiePhoto;
+      }
+
+      if (hasAny) {
         if (rejBtn) rejBtn.style.display = r.idVerified ? 'none' : 'inline-block';
-        if (instr) instr.innerHTML = 'Review the uploaded ID photo below. Confirm the <strong>name and address</strong> match this resident record, then use <strong>Approve &amp; Generate QR</strong> in the table.';
+        if (instr) instr.innerHTML = 'Review the uploaded Valid ID and Selfie with ID below. Confirm the <strong>face, name, and address</strong> match this household record, then use <strong>Approve &amp; Generate QR</strong> in the table.';
       } else {
-        if (imgWrap) imgWrap.style.display = 'none';
         if (rejBtn) rejBtn.style.display = 'none';
-        if (instr) instr.innerHTML = 'Resident has not uploaded a photo. Ask resident to present the <strong>original ' + esc(r.idType || 'ID') + '</strong> in person, then use <strong>Approve &amp; Generate QR</strong>.';
+        if (instr) instr.innerHTML = 'Resident has not uploaded photos yet. Ask resident to present the <strong>original ' + esc(r.idType || 'ID') + '</strong> in person, then use <strong>Approve &amp; Generate QR</strong>.';
       }
 
       $('idModal').classList.add('open');
