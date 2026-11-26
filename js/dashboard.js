@@ -162,8 +162,14 @@
     // ── Active distribution event & its claims ───────────────
     function distEvents() { return allEvents.filter(function (e) { return e.category === 'distribution'; }).sort(function (a, b) { return String(b.eventDate).localeCompare(String(a.eventDate)); }); }
     function pickDefaultEvent() {
-      var d = distEvents(), ongoing = d.filter(function (e) { return e.status === 'ongoing'; });
-      return ongoing.length ? ongoing[0].id : (d.length ? d[0].id : '');
+      var d = distEvents();
+      var ongoing = d.filter(function (e) { return e.status === 'ongoing'; });
+      if (ongoing.length) return ongoing[0].id;
+      var upcoming = d.filter(function (e) { return e.status === 'upcoming'; });
+      if (upcoming.length) return upcoming[0].id;
+      var completed = d.filter(function (e) { return e.status === 'completed'; });
+      if (completed.length) return completed[0].id;
+      return d.length ? d[0].id : '';
     }
     function setActiveEvent(id) {
       if (id === activeEventId && offClaims) { renderEventSelectors(); return; }
@@ -186,11 +192,20 @@
     // ═══ DASHBOARD ═══
     function renderDashboard() {
       var s = computeStats(allResidents, allClaims), ev = activeEvent();
-      countUp('statTotal', s.total); countUp('statDist', s.distributed); countUp('statPend', s.pending); countUp('statElig', s.eligible);
+      var noActiveDist = !ev || ev.status === 'cancelled' || ev.status === 'completed';
+      var pendingDist = noActiveDist ? 0 : s.pending;
+      var progPct = (!ev || ev.status === 'cancelled') ? 0 : s.pct;
+      countUp('statTotal', s.total); countUp('statDist', s.distributed); countUp('statPend', pendingDist); countUp('statElig', s.eligible);
       countUp('statMembers', s.totalMembers); countUp('statIdVerified', s.idVerified);
-      var bar = $('progressBar'); if (bar) bar.style.width = s.pct + '%';
-      var pct = $('progressPct'); if (pct) pct.textContent = s.pct + '%';
-      var pl = $('progressLabel'); if (pl) pl.textContent = ev ? 'Distribution Progress — ' + ev.title : 'Distribution Progress (no event selected)';
+      var bar = $('progressBar'); if (bar) bar.style.width = progPct + '%';
+      var pct = $('progressPct'); if (pct) pct.textContent = progPct + '%';
+      var pl = $('progressLabel');
+      if (pl) {
+        if (!ev) pl.textContent = 'Distribution Progress (no event selected)';
+        else if (ev.status === 'cancelled') pl.textContent = 'Distribution Cancelled — ' + ev.title;
+        else if (ev.status === 'completed') pl.textContent = 'Distribution Completed — ' + ev.title;
+        else pl.textContent = 'Distribution Progress — ' + ev.title;
+      }
       var sub = $('dashSubtitle'); if (sub) sub.textContent = 'Welcome, ' + adminName + ' (' + (ROLE_LABELS[role] || role) + ') — ' + s.total + ' households registered';
       renderPurokCounts();
       var pa = $('pendingApprovalAlert');
@@ -458,7 +473,8 @@
         if (!reason) return;
         run('Rejecting ID photo...', function () { return rejectIdPhoto(currentModalResId, reason); }, function () {
           var r = allResidents.find(function (x) { return x.id === currentModalResId; });
-          if (r) { r.idPhotoStatus = 'rejected'; r.idPhotoRejectReason = reason; }
+          if (r) { r.idPhotoStatus = 'rejected'; r.idPhotoRejectReason = reason; r.eligible = false; }
+          renderDashboard();
           renderResidents();
           $('idModal').classList.remove('open');
         });
@@ -515,6 +531,7 @@
             r.eligible = true;
             r.approvedBy = adminName;
           }
+          renderDashboard();
           renderResidents();
         });
       }
@@ -524,6 +541,7 @@
         return run('Rejecting ID photo...', function () { return rejectIdPhoto(id, reason); }, function () {
           var r = allResidents.find(function (x) { return x.id === id; });
           if (r) { r.idPhotoStatus = 'rejected'; r.idPhotoRejectReason = reason; r.eligible = false; }
+          renderDashboard();
           renderResidents();
         });
       }

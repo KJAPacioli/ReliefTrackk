@@ -201,8 +201,8 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
   });
   await t('computeStats counts per-event claims, pending = eligible not yet served, pct capped sensibly', async () => {
     const { run } = load();
-    const s = run("computeStats([{id:'1',eligible:true},{id:'2',eligible:true},{id:'3',eligible:false},{id:'4',eligible:false,revoked:true,idVerified:true}], {'1':{},'4':{}})");
-    assert.strictEqual(s.total, 4); assert.strictEqual(s.eligible, 2); assert.strictEqual(s.distributed, 2); assert.strictEqual(s.pending, 1); assert.ok(s.pct <= 100); assert.strictEqual(s.pendingApproval, 1);
+    const s = run("computeStats([{id:'1',eligible:true},{id:'2',eligible:true},{id:'3',eligible:false},{id:'4',eligible:false,revoked:true,idVerified:true},{id:'5',eligible:false,idPhotoStatus:'rejected'}], {'1':{},'4':{}})");
+    assert.strictEqual(s.total, 5); assert.strictEqual(s.eligible, 2); assert.strictEqual(s.distributed, 2); assert.strictEqual(s.pending, 1); assert.ok(s.pct <= 100); assert.strictEqual(s.pendingApproval, 1);
   });
   const REG = (name, contact, extra) => "registerResident({name:'" + name + "',address:'Purok 3 Rizal St',contact:'" + (contact || '09123456789') + "',purok:'" + ((extra && extra.purok) || 'Purok 3') + "',familySize:" + ((extra && extra.size) || 4) + ",vulnerabilityStatus:'senior',idType:'Barangay ID'})";
   await t('registerResident writes private record + portal + phone lookup atomically (no recovery code any more)', async () => {

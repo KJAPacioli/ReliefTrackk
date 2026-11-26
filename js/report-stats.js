@@ -91,7 +91,7 @@
     residents.forEach(function (r) {
       members += Math.max(1, parseInt(r.familySize, 10) || 1);
       if (r.eligible && !r.revoked) eligible++; if (r.revoked) revoked++; if (r.idVerified) idv++;
-      if (!r.eligible && !r.revoked && !r.approvedBy) pendingApproval++;
+      if (!r.eligible && !r.revoked && !r.approvedBy && r.idPhotoStatus !== 'rejected') pendingApproval++;
       var c = CATEGORIES.indexOf(r.vulnerabilityStatus) !== -1 ? r.vulnerabilityStatus : 'none'; byCat[c]++;
       var ms = toMs(r.registeredAt); if (!isNaN(ms)) { var mo = monthOf(ms); months[mo] = (months[mo] || 0) + 1; }
     });

@@ -634,7 +634,30 @@ const SEED = () => ({
     assert.strictEqual(p.fb.getAt('residents/' + RID(3) + '/approvedBy'), 'Ana');
     const q = await adminPage(p.fb.getData()); await wait(300);     // statistics after the change (live in production)
     assert.strictEqual(q.d.getElementById('statElig').textContent, '3'); assert.strictEqual(q.d.getElementById('statPend').textContent, '3', 'approved households now await distribution');
-    assert.strictEqual(q.d.querySelector('#pendingApprovalAlert .pa-count').textContent, '1', 'only the ID-rejected household still needs a decision'); assert.deepStrictEqual(p.errors, []);
+    assert.strictEqual(q.d.getElementById('pendingApprovalAlert').style.display, 'none', 'ID-rejected household does not trigger a false Residents Pending Approval banner'); assert.deepStrictEqual(p.errors, []);
+  });
+  await t('dashboard: cancelled or missing event shows 0 Pending Distribution, prefers upcoming over cancelled, and hides banner when none pending', async () => {
+    const cancelledSeed = baseSeed(resMap([
+      mkRes(1, { eligible: true, idVerified: true, approvedBy: 'Ana' }),
+      mkRes(2, { eligible: true, idVerified: true, approvedBy: 'Ana' }),
+      mkRes(3, { eligible: false, idPhotoStatus: 'rejected' })
+    ]));
+    cancelledSeed.events = {
+      evt_cancel: { id: 'evt_cancel', title: 'Cancelled Aid', category: 'distribution', status: 'cancelled', eventDate: '2026-12-10', items: { inv_1: { name: 'Rice', unit: 'kg', qty: 1 } } }
+    };
+    const p = await adminPage(cancelledSeed); await wait(300);
+    assert.strictEqual(p.d.getElementById('statPendLabel').textContent, 'Pending Distribution');
+    assert.strictEqual(p.d.getElementById('statPend').textContent, '0', 'cancelled event does not display pending distributions');
+    assert.strictEqual(p.d.getElementById('pendingApprovalAlert').style.display, 'none', 'rejected applicant does not trigger pending approval alert');
+    assert.ok(/Distribution Cancelled/.test(p.d.getElementById('progressLabel').textContent));
+
+    const multiEvtSeed = baseSeed(resMap([mkRes(1, { eligible: true, idVerified: true, approvedBy: 'Ana' })]));
+    multiEvtSeed.events = {
+      evt_cancel: { id: 'evt_cancel', title: 'Old Cancelled', category: 'distribution', status: 'cancelled', eventDate: '2026-12-20', items: { inv_1: { name: 'Rice', unit: 'kg', qty: 1 } } },
+      evt_up: { id: 'evt_up', title: 'Next Aid', category: 'distribution', status: 'upcoming', eventDate: '2026-12-05', items: { inv_1: { name: 'Rice', unit: 'kg', qty: 1 } } }
+    };
+    const m = await adminPage(multiEvtSeed); await wait(300);
+    assert.strictEqual(m.d.getElementById('dashEventSel').value, 'evt_up', 'upcoming event preferred over cancelled');
   });
   await t('APPROVE ALL respects "require ID verification" (unverified are skipped and reported)', async () => {
     const seed = baseSeed(resMap([mkRes(1, { idVerified: true }), mkRes(2)])); seed.eligibilityCriteria.requireIdVerification = true;

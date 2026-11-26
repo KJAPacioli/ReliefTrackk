@@ -1194,7 +1194,7 @@ function computeStats(residents, claims) {
     pct: target > 0 ? Math.round((served.length / target) * 100) : 0,
     totalMembers: residents.reduce(function (s, r) { return s + (r.familySize || 1); }, 0),
     idVerified: residents.filter(function (r) { return r.idVerified; }).length,
-    pendingApproval: residents.filter(function (r) { return !r.eligible && !r.revoked && !r.approvedBy; }).length
+    pendingApproval: residents.filter(function (r) { return !r.eligible && !r.revoked && !r.approvedBy && r.idPhotoStatus !== 'rejected'; }).length
   };
 }
 function sanitizeResident(r) { var c = Object.assign({}, r); delete c.qrToken; delete c.lookupKey; return c; }
