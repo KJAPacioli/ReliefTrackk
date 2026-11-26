@@ -549,6 +549,14 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 .id-size-badge{font-size:.65rem;font-weight:800;color:var(--g3);background:#e8f6df;padding:3px 9px;border-radius:99px;border:1px solid #c0e6b0}
 .id-change-btn{background:#fff;border:1px solid #b8dfa8;border-radius:6px;color:var(--g2);font-size:.7rem;font-weight:700;padding:3px 10px;cursor:pointer;transition:all .2s}
 .id-change-btn:hover{background:#eef8e8;border-color:var(--g4)}
+.autofill-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#eef8e8;border:1.5px solid #b8dfa8;border-radius:12px;padding:11px 14px;margin-bottom:14px}
+.autofill-banner-txt{font-size:.73rem;color:var(--g2);line-height:1.45;font-weight:600;flex:1;min-width:200px}
+.autofill-jump-btn{background:linear-gradient(135deg,var(--g4),var(--g3));color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:.72rem;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap}
+.autofill-jump-btn:hover{opacity:.93}
+.id-scan-status{display:none;margin-top:8px;font-size:.72rem;font-weight:700;padding:7px 10px;border-radius:8px;text-align:left;line-height:1.4}
+.id-scan-status.busy{display:block;background:#ebf5fb;color:#1a5276;border:1px solid #aed6f1}
+.id-scan-status.ok{display:block;background:#e8f7ec;color:#1e7a38;border:1px solid #a3e9b9}
+.id-scan-status.warn{display:block;background:#fef7e7;color:#7a5a00;border:1px solid #fbd995}
 
 /* Custom Animated Alert Modal */
 .alert-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);backdrop-filter:blur(4px);z-index:9999;display:none;align-items:center;justify-content:center;padding:18px;animation:modalFadeIn .2s ease-out}

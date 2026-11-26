@@ -151,6 +151,7 @@ const SEED = () => ({
     assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'has ID photo upload');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rSelfieFile"'), 'has Selfie with ID upload');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="quickScanIdBtn"'), 'has ID auto-fill scan button');
     assert.ok(p.fb.getAt('residents/' + Object.keys(p.fb.getAt('residents'))[0] + '/selfiePhoto'), 'saves selfiePhoto');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="alertModal"'), 'has custom alert modal');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreetSelect"'), 'has standardized street dropdown');
@@ -370,6 +371,35 @@ const SEED = () => ({
     p.d.getElementById('rBtn').click();
     await wait(500);
     assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1);
+  });
+  await t('api/scan-id: validates payload, normalizes extracted Philippine ID fields, and drops 1-letter middle initials', async () => {
+    const scanMod = require('../api/scan-id');
+    let outStatus = 0, outJson = null;
+    const mockRes = () => ({ status(c) { outStatus = c; return this; }, json(j) { outJson = j; return this; } });
+    const handler = scanMod.createScanHandler({
+      getApiKey: () => 'test-secret-key',
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            firstName: 'JUAN', middleName: 'A.', lastName: 'DELA CRUZ', suffix: 'JR',
+            purok: 'Zone 3', streetOrLandmark: 'House 12, Rizal St.', fullAddress: 'House 12, Rizal St., Purok 3, Sta. Fe, San Marcelino, Zambales'
+          }) }] } }]
+        })
+      })
+    });
+    await handler({ method: 'GET' }, mockRes());
+    assert.strictEqual(outStatus, 405);
+    await handler({ method: 'POST', body: { imageDataUrl: 'not-an-image' } }, mockRes());
+    assert.strictEqual(outStatus, 400);
+    await handler({ method: 'POST', body: { imageDataUrl: 'data:image/jpeg;base64,AAAA' } }, mockRes());
+    assert.strictEqual(outStatus, 200);
+    assert.strictEqual(outJson.ok, true);
+    assert.strictEqual(outJson.fields.firstName, 'JUAN');
+    assert.strictEqual(outJson.fields.middleName, '', '1-letter middle initial dropped safely');
+    assert.strictEqual(outJson.fields.suffix, 'Jr.');
+    assert.strictEqual(outJson.fields.purok, 'Purok 3');
+    assert.strictEqual(outJson.fields.streetOrLandmark, 'House 12, Rizal St.');
   });
   await t('qr-display: layout utilizes whitespace with 2-column grid and prominent announcements', async () => {
     const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8');

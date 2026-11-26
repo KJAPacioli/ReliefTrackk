@@ -251,6 +251,79 @@
   // ── ID type selection & Dual Photo Upload (ID + Selfie with ID) ──
   var uploadedIdDataUrl = null;
   var uploadedSelfieDataUrl = null;
+  var elQuickScanBtn = document.getElementById('quickScanIdBtn');
+  var elIdScanStatus = document.getElementById('idScanStatus');
+
+  if (elQuickScanBtn) {
+    elQuickScanBtn.addEventListener('click', function () {
+      var f = document.getElementById('rIdFile');
+      if (f) f.click();
+    });
+  }
+
+  function setScanStatus(kind, msg) {
+    if (!elIdScanStatus) return;
+    elIdScanStatus.className = 'id-scan-status' + (kind ? ' ' + kind : '');
+    elIdScanStatus.textContent = msg || '';
+  }
+
+  function applyScannedFields(f) {
+    if (!f) return false;
+    var filled = false;
+    if (f.firstName && elFirst) { elFirst.value = toTitleCase(f.firstName); filled = true; }
+    if (f.lastName && elLast) { elLast.value = toTitleCase(f.lastName); filled = true; }
+    if (f.middleName && f.middleName.replace(/\./g, '').trim().length >= 2 && elMiddle) {
+      if (elNoMiddle) elNoMiddle.checked = false;
+      elMiddle.disabled = false;
+      elMiddle.value = toTitleCase(f.middleName);
+      filled = true;
+    }
+    if (f.suffix && elSuffix) {
+      for (var i = 0; i < elSuffix.options.length; i++) {
+        if (elSuffix.options[i].value === f.suffix) { elSuffix.value = f.suffix; break; }
+      }
+    }
+    if (f.firstName || f.lastName) syncFullName();
+
+    var hasPurok = f.purok && elPurokSelect && Array.prototype.some.call(elPurokSelect.options, function (o) { return o.value === f.purok; });
+    if (hasPurok) {
+      elPurokSelect.value = f.purok;
+      populateStreetDropdown(f.purok);
+      filled = true;
+    }
+    if (f.streetOrLandmark && elStreet) {
+      elStreet.value = f.streetOrLandmark;
+      filled = true;
+    }
+    if (hasPurok || f.streetOrLandmark) {
+      syncAddress();
+    } else if (f.fullAddress && elA) {
+      elA.value = f.fullAddress;
+      filled = true;
+    }
+    return filled;
+  }
+
+  function scanIdAndAutofill(dataUrl) {
+    if (typeof fetch !== 'function' || !dataUrl) return Promise.resolve();
+    setScanStatus('busy', 'Binabasa ang litrato ng ID upang awtomatikong mapunan ang Pangalan at Address...');
+    return fetch('/api/scan-id', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl: dataUrl })
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('Scan unavailable');
+      return resp.json();
+    }).then(function (res) {
+      if (res && res.ok && res.fields && applyScannedFields(res.fields)) {
+        setScanStatus('ok', 'Awtomatikong napunan ang Pangalan at Address mula sa ID. Pakisuri at punan na lamang ang Mobile Number, Pamilya, Kategorya, Uri ng ID, at Selfie.');
+      } else {
+        setScanStatus('warn', 'Hindi mabasa nang malinaw ang teksto ng ID. Pakilagay nang mano-mano ang inyong Pangalan at Address.');
+      }
+    }).catch(function () {
+      setScanStatus('warn', 'Hindi na-auto-fill mula sa litrato. Pakisulat nang mano-mano ang inyong Pangalan at Address.');
+    });
+  }
 
   document.querySelectorAll('.id-type-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -283,13 +356,14 @@
         if (!file) return;
         setLoading(true);
         if (typeof compressImageFile === 'function') {
-          compressImageFile(file, 700, 0.6).then(function (res) {
+          compressImageFile(file, 800, 0.68).then(function (res) {
             cfg.onReady(res.dataUrl);
             if (imgEl) imgEl.src = res.dataUrl;
             if (sizeEl) sizeEl.textContent = 'Litrato na-compress: ' + res.sizeKb + ' KB (Ligtas para sa system)';
             if (promptEl) promptEl.style.display = 'none';
             if (wrapEl) wrapEl.style.display = 'block';
             setLoading(false);
+            if (cfg.onAfterLoad) cfg.onAfterLoad(res.dataUrl);
           }).catch(function (err) {
             setLoading(false);
             showModalAlert({
@@ -306,6 +380,7 @@
             if (promptEl) promptEl.style.display = 'none';
             if (wrapEl) wrapEl.style.display = 'block';
             setLoading(false);
+            if (cfg.onAfterLoad) cfg.onAfterLoad(evt.target.result);
           };
           reader.readAsDataURL(file);
         }
@@ -316,7 +391,8 @@
   bindImageUpload({
     fileId: 'rIdFile', promptId: 'idUploadPrompt', wrapId: 'rIdPreviewWrap',
     imgId: 'rIdPreview', sizeId: 'rIdSizeTxt', changeId: 'idChangeBtn',
-    onReady: function (url) { uploadedIdDataUrl = url; }
+    onReady: function (url) { uploadedIdDataUrl = url; },
+    onAfterLoad: function (url) { scanIdAndAutofill(url); }
   });
   bindImageUpload({
     fileId: 'rSelfieFile', promptId: 'selfieUploadPrompt', wrapId: 'rSelfiePreviewWrap',
@@ -473,6 +549,7 @@
           }
           uploadedIdDataUrl = null;
           uploadedSelfieDataUrl = null;
+          setScanStatus('', '');
           ['idUploadPrompt', 'selfieUploadPrompt'].forEach(function (pid) { var el = document.getElementById(pid); if (el) el.style.display = 'flex'; });
           ['rIdPreviewWrap', 'rSelfiePreviewWrap'].forEach(function (wid) { var el = document.getElementById(wid); if (el) el.style.display = 'none'; });
           document.querySelectorAll('.id-type-btn').forEach(function (b) { b.classList.remove('active'); });
