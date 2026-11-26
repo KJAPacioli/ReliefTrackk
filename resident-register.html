@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1.0" />
   <title>ReliefTrack — Resident Portal</title>
   <link rel="stylesheet" href="css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <style>
     .id-type-row {
       display: flex;
@@ -131,10 +132,14 @@
                 <!-- Mobile Number -->
                 <div class="fg" style="margin-bottom:0;">
                   <label class="fl" for="rC">Mobile Number (Pilipinas) *</label>
-                  <div class="fw">
-                    <input type="tel" id="rC" placeholder="09XXXXXXXXX" maxlength="16" />
+                  <div class="fw phone-input-box">
+                    <div class="phone-prefix-tag" id="phonePrefixTag">
+                      <span class="flag-icon">PH</span>
+                      <span class="prefix-code">+63</span>
+                    </div>
+                    <input type="tel" id="rC" placeholder="9XXXXXXXXX" maxlength="16" autocomplete="tel" />
                   </div>
-                  <div class="field-hint">Dito ipapadala ang mga SMS update at abiso para sa schedule ng ayuda.</div>
+                  <div class="field-hint">Awtomatikong nakatakda sa +63 (Pilipinas). Ilagay ang 10-digit mobile number na nagsisimula sa 9 (hal. 9123456789). Dito ipapadala ang SMS update.</div>
                 </div>
               </div>
 
@@ -168,13 +173,24 @@
                   <input type="hidden" id="rPurok" value="" />
                 </div>
 
+                <!-- Standardized Street / Sitio Selector -->
+                <div class="fg" style="margin-bottom:10px;">
+                  <label class="fl" for="rStreetSelect">Street / Sitio sa Napiling Purok *</label>
+                  <div class="fw">
+                    <select id="rStreetSelect" class="fw-select">
+                      <option value="">-- Pumili muna ng Purok sa itaas --</option>
+                    </select>
+                  </div>
+                </div>
+
                 <!-- House No. / Street / Block & Lot -->
                 <div class="fg" style="margin-bottom:10px;">
-                  <label class="fl" for="rStreet">House No. / Street / Landmark *</label>
+                  <label class="fl" for="rStreet">House No. / Specific Street / Landmark *</label>
                   <div class="fw">
                     <input type="text" id="rStreet" placeholder="hal. House 142, Main Road / Block 2 Lot 5"
                       maxlength="140" />
                   </div>
+                  <div class="field-hint">Awtomatikong napupunan mula sa Street dropdown o maaaring lagyan ng house number at landmark.</div>
                 </div>
 
                 <!-- Preserved Full Address field (synchronized) -->
@@ -223,15 +239,16 @@
               <!-- Valid ID -->
               <div class="form-section">
                 <div class="form-section-title">
-                  <span>Valid ID para sa Beripikasyon (Required)</span>
+                  <span>Valid ID para sa Beripikasyon (Required) *</span>
                 </div>
-                <div style="margin-bottom:6px;">
+                <div style="margin-bottom:8px;">
                   <div style="font-size:.66rem;color:var(--text-pale);margin-bottom:8px;font-weight:600;">
-                    Pumili ng balidong ID na inyong ipapakita o i-a-upload para sa pagsusuri ng Barangay Admin:
+                    1. Pumili ng uri ng balidong ID o dokumento: *
                   </div>
                   <div class="id-type-row" id="idTypeRow">
                     <button type="button" class="id-type-btn" data-type="PhilSys ID">PhilSys ID</button>
                     <button type="button" class="id-type-btn" data-type="Barangay ID">Barangay ID</button>
+                    <button type="button" class="id-type-btn" data-type="Barangay Certificate">Brgy. Certificate</button>
                     <button type="button" class="id-type-btn" data-type="Voter's ID">Voter's ID</button>
                     <button type="button" class="id-type-btn" data-type="PWD ID">PWD ID</button>
                     <button type="button" class="id-type-btn" data-type="Senior ID">Senior ID</button>
@@ -240,6 +257,29 @@
                     <button type="button" class="id-type-btn" data-type="Passport">Passport</button>
                   </div>
                   <input type="hidden" id="rIdType" value="" />
+                </div>
+
+                <!-- ID File Upload Dropzone -->
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="fl" for="rIdFile">2. Mag-upload ng Litrato ng Valid ID o Brgy. Certificate *</label>
+                  <div class="id-upload-dropzone" id="idDropzone">
+                    <input type="file" id="rIdFile" accept="image/*" style="display:none;" />
+                    <div class="id-upload-prompt" id="idUploadPrompt">
+                      <svg class="upload-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+                      </svg>
+                      <span class="upload-text">Pindutin upang mag-upload ng Litrato ng ID</span>
+                      <span class="upload-sub">Litrato o scan ng Valid ID o Barangay Certificate (JPG, PNG, WebP)</span>
+                    </div>
+                    <div class="id-preview-wrap" id="rIdPreviewWrap">
+                      <img id="rIdPreview" class="id-preview-img" alt="Preview ng ID" />
+                      <div class="id-preview-meta">
+                        <span id="rIdSizeTxt" class="id-size-badge">Nakahanda na ang ID</span>
+                        <button type="button" class="id-change-btn" id="idChangeBtn">Palitan</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field-hint">Kailangan mag-upload ng malinaw na litrato para sa beripikasyon ng Barangay Admin.</div>
                 </div>
               </div>
 
@@ -250,10 +290,8 @@
                 </div>
                 <div style="font-size:.7rem;color:var(--text-pale);line-height:1.5;margin-bottom:12px;">
                   [1] Ang bawat sambahayan sa Barangay Sta. Fe ay may isang (1) opisyal na QR pass lamang.<br />
-                  [2] Pagkatapos magparehistro, kailangan munang ma-verify ang inyong ID ng Barangay Admin bago maging
-                  aprubado para sa ayuda.<br />
-                  [3] Maaaring mag-upload ng litrato ng ID sa inyong QR pass gamit ang cellphone camera o magpakita sa
-                  Barangay Hall.
+                  [2] <strong>Admin Verification Gate:</strong> Sasailalim muna sa beripikasyon ng Barangay Admin ang inyong ID at rehistro bago maging aprubado.<br />
+                  [3] Kapag na-aprubahan na, opisyal na bubuuin ang inyong QR Pass at makakatanggap kayo ng SMS notification.
                 </div>
                 <div
                   style="display:flex;align-items:flex-start;gap:8px;background:rgba(0,0,0,.25);padding:10px;border-radius:8px;border:1px solid rgba(110,194,71,.2);">
@@ -270,7 +308,7 @@
 
             <!-- Full Width Action Buttons & Feedback -->
             <div class="reg-full">
-              <button class="bs" id="rBtn">Generate My QR Code →</button>
+              <button class="bs" id="rBtn">Ipasa ang Rehistro para sa Beripikasyon →</button>
               <p class="ht">Already registered? Use "Find My QR Code" tab above.</p>
             </div>
           </div>
@@ -285,13 +323,31 @@
           </div>
           <div class="fg">
             <label class="fl" for="fPhone">Registered Mobile Number</label>
-            <div class="fw"><input type="tel" id="fPhone" placeholder="09XXXXXXXXX" inputmode="numeric"
-                autocomplete="tel" maxlength="16" /></div>
+            <div class="fw phone-input-box">
+              <div class="phone-prefix-tag">
+                <span class="flag-icon">PH</span>
+                <span class="prefix-code">+63</span>
+              </div>
+              <input type="tel" id="fPhone" placeholder="9XXXXXXXXX" inputmode="numeric"
+                autocomplete="tel" maxlength="16" />
+            </div>
             <div class="field-hint">Use the same name and mobile number you registered with.</div>
           </div>
           <button class="bs" id="fBtn">Find My QR Code →</button>
           <p class="ht">Can’t find your account? Ask barangay staff to help you.</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Animated Alert Modal (SweetAlert2 fallback) -->
+  <div class="alert-modal-overlay" id="alertModal" style="display:none;">
+    <div class="alert-modal-card">
+      <div class="alert-modal-icon" id="alertIcon"></div>
+      <h3 class="alert-modal-title" id="alertTitle">Pabatid</h3>
+      <div class="alert-modal-body" id="alertBody">Mensahe...</div>
+      <div class="alert-modal-actions">
+        <button type="button" class="alert-modal-btn" id="alertBtn">Sige / OK</button>
       </div>
     </div>
   </div>

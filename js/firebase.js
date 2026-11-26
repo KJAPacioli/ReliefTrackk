@@ -356,9 +356,16 @@ function registerResident(data, pending) {
       purok: data.purok || '', familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
       householdHead: data.name, idType: data.idType || '', idVerified: false,
       eligible: false, eligibilityReason: 'Pending admin approval', revoked: false,
+      idPhotoStatus: data.idPhoto ? 'pending' : (data.idPhotoStatus || 'pending'),
+      idPhotoRejectReason: '',
       qrToken: token, lookupKey: lk, registeredAt: SERVER_TS, updatedAt: SERVER_TS
     };
+    if (data.idPhoto) {
+      resident.idPhoto = data.idPhoto;
+      resident.idPhotoSubmittedAt = SERVER_TS;
+    }
     var portal = portalProjection(resident); portal.registeredAt = SERVER_TS;
+    portal.idPhotoStatus = resident.idPhotoStatus;
     var up = {};
     up['residents/' + rid] = resident;
     up['portal/' + token] = portal;
@@ -573,15 +580,52 @@ function submitResidentIdPhoto(token, photoDataUrl, idType) {
   });
 }
 
+function triggerSmsNotification(phone, type, details) {
+  var smsId = genId('sms');
+  var msg = '';
+  if (type === 'APPROVAL') {
+    msg = 'Barangay Sta. Fe ReliefTrack: Magandang araw ' + (details && details.name ? details.name : 'Residente') + '! Ang inyong rehistro ay APRUBADO na ng Barangay Admin. Handa na ang inyong Official QR Pass para sa ayuda.';
+  } else if (type === 'REJECTION') {
+    msg = 'Barangay Sta. Fe ReliefTrack: Paalala para kay ' + (details && details.name ? details.name : 'Residente') + '. Hindi na-aprubahan ang inyong ID dahil sa: ' + (details && details.reason ? details.reason : 'Kailangan ng malinaw na dokumento') + '. Mangyaring magsumite muli o magsadya sa Barangay Hall.';
+  } else {
+    msg = (details && details.message) || 'Barangay Sta. Fe ReliefTrack Notification';
+  }
+  var record = {
+    id: smsId,
+    recipient: phone || '',
+    type: type,
+    message: msg,
+    status: 'sent_simulated',
+    timestamp: SERVER_TS
+  };
+  try {
+    return db.ref('smsNotifications/' + smsId).set(record).catch(function () {});
+  } catch (e) {
+    return Promise.resolve();
+  }
+}
+
 function approveResident(id) {
   return Promise.all([getResidentById(id), getEligibilityCriteria()]).then(function (a) {
     var r = a[0], c = a[1];
     if (!r) throw fail('missing-resident');
     if (c.requireIdVerification && !r.idVerified) throw fail('id-required');
     var up = {};
-    addResidentUpdates(up, r, { eligible: true, eligibilityReason: 'Approved by ' + staffName(), approvedBy: staffName(), approvedAt: now(), revoked: false, updatedAt: SERVER_TS });
+    addResidentUpdates(up, r, {
+      eligible: true,
+      eligibilityReason: 'Approved by ' + staffName(),
+      approvedBy: staffName(),
+      approvedAt: now(),
+      revoked: false,
+      idVerified: true,
+      idPhotoStatus: 'verified',
+      updatedAt: SERVER_TS
+    });
     auditOps(up, 'APPROVE', 'resident', id, r.name);
-    return db.ref().update(up);
+    return db.ref().update(up).then(function () {
+      triggerSmsNotification(r.contact, 'APPROVAL', { name: r.name, purok: r.purok });
+      return { approved: true };
+    });
   });
 }
 function revokeResident(id) {
@@ -612,14 +656,37 @@ function markIdVerified(id) {
 function rejectIdPhoto(id, reason) {
   return getResidentById(id).then(function (r) {
     if (!r) throw fail('missing-resident');
+    var reasonClean = clean(reason, 200) || 'Litrato ay malabo o hindi mabasa';
     var up = {};
     addResidentUpdates(up, r, {
       idPhotoStatus: 'rejected',
-      idPhotoRejectReason: clean(reason, 200) || 'Litrato ay malabo o hindi mabasa',
+      idPhotoRejectReason: reasonClean,
       updatedAt: SERVER_TS
     });
     auditOps(up, 'REJECT_ID_PHOTO', 'resident', id, r.name + ': ' + reason);
-    return db.ref().update(up);
+    return db.ref().update(up).then(function () {
+      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean });
+      return { rejected: true };
+    });
+  });
+}
+function rejectResident(id, reason) {
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var reasonClean = clean(reason, 200) || 'Hindi pumasa sa pagsusuri ng dokumento';
+    var up = {};
+    addResidentUpdates(up, r, {
+      eligible: false,
+      eligibilityReason: 'Rejected: ' + reasonClean,
+      idPhotoStatus: 'rejected',
+      idPhotoRejectReason: reasonClean,
+      updatedAt: SERVER_TS
+    });
+    auditOps(up, 'REJECT_RESIDENT', 'resident', id, r.name + ': ' + reasonClean);
+    return db.ref().update(up).then(function () {
+      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean });
+      return { rejected: true };
+    });
   });
 }
 /** True when a household is waiting for approval (not approved, not revoked, ID photo not rejected). */

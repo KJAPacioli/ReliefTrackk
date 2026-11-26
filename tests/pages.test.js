@@ -149,7 +149,10 @@ const SEED = () => ({
     assert.strictEqual(p.w.sessionStorage.getItem('recoveryCode'), null, 'no recovery code any more'); assert.strictEqual(p.w.sessionStorage.getItem('justRegistered'), '1');
     assert.ok(!p.d.getElementById('fCode'), 'no recovery-code field on the page');
     assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
-    assert.ok(!fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'no ID photo upload');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'has ID photo upload');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="alertModal"'), 'has custom alert modal');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreetSelect"'), 'has standardized street dropdown');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('+63'), 'has +63 phone prefix');
   });
   const findPage = async () => {
     const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });

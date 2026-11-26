@@ -198,6 +198,7 @@
   <a class="nav-brand" href="index.html" title="ReliefTrack home"><img src="barangay-logo.jpeg" alt="Brgy Seal" class="nav-logo"/><div class="nlo"><span class="nlr">Relief</span><span class="nlt">Track</span></div></a>
   <div class="nls" id="navLinks">
     <button class="nl active" data-section="dashboard"><svg class="ic"><use href="#i-home"/></svg><span>Dashboard</span></button>
+    <button class="nl" data-section="pending-verifications" data-admin-only><svg class="ic"><use href="#i-shield"/></svg><span>Pending Verifications</span><span class="pb" id="navPendingBadge" style="display:none;background:#f0c040;color:#7a5a00;font-size:.65rem;padding:2px 8px;border-radius:99px;margin-left:auto;font-weight:800;">0</span></button>
     <button class="nl" data-section="residents"><svg class="ic"><use href="#i-users"/></svg><span>Beneficiaries</span></button>
     <button class="nl" data-section="scanner"><svg class="ic"><use href="#i-scan"/></svg><span>QR Scanner</span></button>
     <button class="nl" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg><span>Inventory</span></button>
@@ -217,6 +218,7 @@
 <!-- Mobile Menu -->
 <div class="mm" id="mobileMenu">
   <a class="mm-link" data-section="dashboard"><svg class="ic"><use href="#i-home"/></svg>Dashboard</a>
+  <a class="mm-link" data-section="pending-verifications" data-admin-only><svg class="ic"><use href="#i-shield"/></svg>Pending Verifications</a>
   <a class="mm-link" data-section="residents"><svg class="ic"><use href="#i-users"/></svg>Beneficiaries</a>
   <a class="mm-link" data-section="scanner"><svg class="ic"><use href="#i-scan"/></svg>QR Scanner</a>
   <a class="mm-link" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg>Inventory</a>
@@ -443,6 +445,50 @@
       <div class="tw">
         <table><thead><tr><th>#</th><th>Name</th><th>Address</th><th>Family</th><th>Scanned By</th><th>Date &amp; Time</th><th>Result</th></tr></thead>
         <tbody id="recentTbody"><tr class="es"><td colspan="7">No recent scans.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ PENDING RESIDENT VERIFICATIONS (Admin Verification Gate) ══ -->
+  <section class="ds" id="sec-pending-verifications" data-admin-only>
+    <h2 class="sti">Pending Resident Verifications</h2>
+    <p class="ssu">Suriin ang in-upload na Valid ID / Brgy. Certificate at profile details bago aprubahan at buuin ang opisyal na QR Code</p>
+
+    <div style="background:#fff9e6;border:1.5px solid #f6d588;border-radius:14px;padding:14px 18px;margin-bottom:16px;display:flex;align-items:flex-start;gap:14px;box-shadow:var(--sh-sm);">
+      <svg class="ic ic-lg" style="color:#7a5a00;flex-shrink:0;margin-top:2px;"><use href="#i-shield"/></svg>
+      <div style="font-size:.78rem;color:#7a5a00;line-height:1.6;">
+        <strong style="font-size:.85rem;color:#5a3f00;">Admin Verification Gate &amp; Approval:</strong><br/>
+        Ang mga bagong rehistradong residente ay hindi muna makakabuo ng opisyal na QR Code. Dito sinusuri ng Barangay Admin ang in-upload na ID at profile details. Kapag pinindot ang <strong>Approve</strong>, doon lamang bubuuin at ia-activate ang opisyal na QR Pass at magti-trigger ang SMS notification. Kung may kakulangan o malabo ang litrato, pindutin ang <strong>Reject (na may dahilan)</strong>.
+      </div>
+    </div>
+
+    <div class="pn" style="margin-bottom:14px;border:1.5px solid #d4eeff;">
+      <div class="ph" style="background:#f0f8ff;">
+        <div>
+          <span class="ptit" style="color:#1a5276;">Queue ng mga Bagong Aplikasyon para sa Beripikasyon</span>
+          <span style="font-size:.72rem;color:var(--text-muted);margin-left:8px;">Online ID Submissions</span>
+        </div>
+        <span class="pb" id="pendingVerifBadge" style="background:#d4eeff;color:#1a6aaa;">0 pending</span>
+      </div>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Pangalan / Purok</th>
+              <th>Contact Number</th>
+              <th>Kategorya</th>
+              <th>Uri ng ID</th>
+              <th>Litrato ng ID</th>
+              <th>Petsa Naisumite</th>
+              <th>Status</th>
+              <th>Aksyon</th>
+            </tr>
+          </thead>
+          <tbody id="pendingVerifTbody">
+            <tr class="es"><td colspan="9">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>
+          </tbody>
         </table>
       </div>
     </div>

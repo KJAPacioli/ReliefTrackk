@@ -604,6 +604,10 @@
       ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
       ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')"
     },
+    "smsNotifications": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')"
+    },
     "aiRateLimits": {
       ".read": false,
       ".write": false
