@@ -737,6 +737,118 @@
       }
     });
 
+    function validityTierOf(item) {
+      var es = expiryStatusOf(item);
+      if (es.status === 'none' || es.days === null) {
+        return { key: 'none', rank: 4, label: 'No Expiry Date', shortLabel: 'Non-Perishable', pct: 100, color: '#5c7c8a', pillBg: '#ecf2f5', pillColor: '#365463', filterBtn: 'invFilterAll', filterKey: 'all', days: null, statusText: 'No expiration date' };
+      }
+      if (es.days < 0) {
+        return { key: 'expired', rank: 0, label: 'Expired (< 0d)', shortLabel: 'Expired', pct: 0, color: '#e74c3c', pillBg: '#fdeaea', pillColor: '#b71c1c', filterBtn: 'invFilterExpired', filterKey: 'expired', days: es.days, statusText: 'Expired ' + Math.abs(es.days) + 'd ago' };
+      }
+      if (es.days <= 30) {
+        return { key: 'soon', rank: 1, label: 'Low Validity (<= 30d)', shortLabel: 'Low Validity', pct: Math.max(8, Math.round(8 + (es.days / 30) * 22)), color: '#f39c12', pillBg: '#fef5e7', pillColor: '#9c5a00', filterBtn: 'invFilterExpiring', filterKey: 'expiring', days: es.days, statusText: es.days + 'd left' };
+      }
+      if (es.days <= 90) {
+        return { key: 'moderate', rank: 2, label: 'Moderate Validity (31-90d)', shortLabel: 'Moderate', pct: Math.round(35 + ((es.days - 30) / 60) * 30), color: '#6ec247', pillBg: '#edf9e6', pillColor: '#2d6a1a', filterBtn: 'invFilterGood', filterKey: 'good', days: es.days, statusText: es.days + 'd left' };
+      }
+      return { key: 'high', rank: 3, label: 'High Validity (> 90d)', shortLabel: 'High Validity', pct: Math.min(100, Math.round(70 + (Math.min(275, es.days - 90) / 275) * 30)), color: '#2e841c', pillBg: '#e4f5dc', pillColor: '#1a4f0f', filterBtn: 'invFilterGood', filterKey: 'good', days: es.days, statusText: es.days + 'd left' };
+    }
+
+    function renderInventoryValidity(items) {
+      var donutEl = $('invValidityDonut'), legendEl = $('invValidityLegend'), barsEl = $('invValidityBars');
+      var pctEl = $('invValidPctText'), summaryEl = $('invValiditySummaryBadge'), timelineEl = $('invTimelineBadge');
+      if (!donutEl || !legendEl || !barsEl) return;
+
+      var tiers = [
+        { key: 'high', label: 'High Validity (> 90d)', color: '#2e841c', filterBtn: 'invFilterGood', filterKey: 'good', count: 0, qty: 0 },
+        { key: 'moderate', label: 'Moderate (31-90d)', color: '#6ec247', filterBtn: 'invFilterGood', filterKey: 'good', count: 0, qty: 0 },
+        { key: 'soon', label: 'Low / Urgent (<= 30d)', color: '#f39c12', filterBtn: 'invFilterExpiring', filterKey: 'expiring', count: 0, qty: 0 },
+        { key: 'expired', label: 'Expired (< 0d)', color: '#e74c3c', filterBtn: 'invFilterExpired', filterKey: 'expired', count: 0, qty: 0 },
+        { key: 'none', label: 'No Expiry Date', color: '#5c7c8a', filterBtn: 'invFilterAll', filterKey: 'all', count: 0, qty: 0 }
+      ];
+      var tierMap = {};
+      tiers.forEach(function (t) { tierMap[t.key] = t; });
+
+      var enriched = (items || []).map(function (it) {
+        var vt = validityTierOf(it);
+        var b = tierMap[vt.key];
+        b.count++;
+        b.qty += Number(it.remainingQty) || 0;
+        return { item: it, vt: vt };
+      });
+
+      var total = enriched.length;
+      var validItems = total - tierMap.expired.count;
+      var validPct = total > 0 ? Math.round((validItems / total) * 100) : 0;
+      if (pctEl) pctEl.textContent = total > 0 ? (validPct + '%') : '0%';
+      if (summaryEl) summaryEl.textContent = validItems + ' / ' + total + ' valid';
+      if (timelineEl) timelineEl.textContent = total > 0 ? ('FEFO · ' + total + ' items') : 'FEFO Priority';
+
+      var r = 66, c = 2 * Math.PI * r, offset = 0;
+      var segs = '<circle cx="90" cy="90" r="' + r + '" fill="none" stroke="#e9f1e4" stroke-width="20"/>';
+      if (total > 0) {
+        tiers.forEach(function (t) {
+          if (!t.count) return;
+          var dash = (t.count / total) * c;
+          var sharePct = Math.round((t.count / total) * 100);
+          segs += '<circle cx="90" cy="90" r="' + r + '" fill="none" stroke="' + t.color + '" stroke-width="20" stroke-linecap="butt" stroke-dasharray="' + dash.toFixed(2) + ' ' + c.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" data-tier="' + t.key + '"><title>' + esc(t.label) + ': ' + t.count + ' items (' + sharePct + '%)</title></circle>';
+          offset += dash;
+        });
+      }
+      donutEl.innerHTML = '<svg class="inv-donut-svg" viewBox="0 0 180 180" role="img" aria-label="Stock validity distribution chart">' + segs + '</svg>';
+
+      legendEl.innerHTML = tiers.map(function (t) {
+        var share = total > 0 ? Math.round((t.count / total) * 100) : 0;
+        var isActive = (t.filterKey !== 'all' && currentInvFilter === t.filterKey);
+        return '<button type="button" class="inv-legend-item' + (isActive ? ' active' : '') + '" data-inv-filter-btn="' + t.filterBtn + '" data-inv-filter-key="' + t.filterKey + '" data-tier="' + t.key + '">' +
+          '<span class="inv-legend-dot" style="background:' + t.color + ';"></span>' +
+          '<div class="inv-legend-info">' +
+            '<div class="inv-legend-top"><span>' + esc(t.label) + '</span><span>' + t.count + ' (' + share + '%)</span></div>' +
+            '<div class="inv-legend-sub">' + t.qty + ' remaining units</div>' +
+            '<div class="inv-legend-bar"><div class="inv-legend-fill" style="width:' + share + '%;background:' + t.color + ';"></div></div>' +
+          '</div></button>';
+      }).join('');
+
+      if (!legendEl.dataset.bound) {
+        legendEl.dataset.bound = '1';
+        legendEl.addEventListener('click', function (ev) {
+          var row = ev.target.closest('.inv-legend-item');
+          if (!row) return;
+          var btnId = row.getAttribute('data-inv-filter-btn');
+          var nextKey = row.getAttribute('data-inv-filter-key');
+          var targetId = (nextKey !== 'all' && currentInvFilter === nextKey) ? 'invFilterAll' : btnId;
+          var btn = $(targetId);
+          if (btn) btn.click();
+        });
+      }
+
+      if (!enriched.length) {
+        barsEl.innerHTML = '<div class="inv-life-empty">No inventory items yet.</div>';
+        return;
+      }
+
+      enriched.sort(function (a, b) {
+        if (a.vt.rank !== b.vt.rank) return a.vt.rank - b.vt.rank;
+        if (a.vt.days !== null && b.vt.days !== null && a.vt.days !== b.vt.days) return a.vt.days - b.vt.days;
+        return String(a.item.name || '').localeCompare(String(b.item.name || ''));
+      });
+
+      barsEl.innerHTML = enriched.map(function (entry) {
+        var it = entry.item, vt = entry.vt;
+        var expDateTxt = it.expirationDate ? esc(it.expirationDate) + ' · ' : '';
+        return '<div class="inv-life-row tier-' + vt.key + '" data-inv-id="' + esc(it.id || '') + '" data-tier="' + vt.key + '">' +
+          '<div class="inv-life-head">' +
+            '<span class="inv-life-name">' + esc(it.name) + '</span>' +
+            '<span class="inv-life-meta">' + it.remainingQty + ' / ' + it.totalQty + ' ' + esc(it.unit) + '</span>' +
+          '</div>' +
+          '<div class="inv-life-track"><div class="inv-life-fill" style="width:' + vt.pct + '%;background:' + vt.color + ';"></div></div>' +
+          '<div class="inv-life-foot">' +
+            '<span class="inv-tier-pill" style="background:' + vt.pillBg + ';color:' + vt.pillColor + ';">' + esc(vt.shortLabel) + ' · ' + vt.pct + '%</span>' +
+            '<span>' + expDateTxt + esc(vt.statusText) + '</span>' +
+          '</div></div>';
+      }).join('');
+    }
+
     function renderInventory() {
       var tbody = $('invTbody'), badge = $('invBadge'); if (!tbody) return;
       badge.textContent = allInventory.length + ' items';
@@ -753,6 +865,8 @@
       if ($('statInvExpiring')) $('statInvExpiring').textContent = expiringCount;
       if ($('statInvExpired')) $('statInvExpired').textContent = expiredCount;
 
+      renderInventoryValidity(allInventory);
+
       var filtered = allInventory.slice();
       if (currentInvFilter === 'low') {
         filtered = filtered.filter(function (it) {
@@ -768,7 +882,10 @@
         var pct = item.totalQty > 0 ? Math.round((item.remainingQty / item.totalQty) * 100) : 0;
         var sc = pct > 50 ? 'bok' : pct > 20 ? 'bdu' : 'ber', sl = pct > 50 ? '[Good]' : pct > 20 ? '[Low]' : '[Critical]';
         var es = expiryStatusOf(item), EXL = { expired: 'Expired', expiring: 'Expiring Soon', good: 'Good', none: 'No expiry date' };
-        var expCell = '<span class="exp-badge ' + es.status + '">' + EXL[es.status] + '</span>' + (es.status === 'none' ? '' : '<span class="exp-date">' + esc(item.expirationDate) + (es.status === 'expired' ? ' · ' + Math.abs(es.days) + 'd ago' : ' · ' + es.days + 'd left') + '</span>');
+        var vt = validityTierOf(item);
+        var expCell = '<span class="exp-badge ' + es.status + '">' + EXL[es.status] + '</span>' +
+          (es.status === 'none' ? '' : '<span class="exp-date">' + esc(item.expirationDate) + (es.status === 'expired' ? ' · ' + Math.abs(es.days) + 'd ago' : ' · ' + es.days + 'd left') + '</span>') +
+          '<div class="exp-meter" title="' + esc(vt.label) + ' (' + vt.pct + '%)"><div class="exp-meter-track"><div class="exp-meter-fill" style="width:' + vt.pct + '%;background:' + vt.color + ';"></div></div><span class="exp-meter-lbl">' + esc(vt.shortLabel) + ' (' + vt.pct + '%)</span></div>';
         var acts = isAdmin ? actBtn('restock', item.id, '+ Restock', 'background:#d4f4e0;color:#0e7a35;') + ' ' + actBtn('editInv', item.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('delInv', item.id, 'Delete', '', 'dl') : '<span style="font-size:.68rem;color:var(--text-muted);">view only</span>';
 
         return '<tr class="' + (es.status === 'expired' ? 'row-expired' : es.status === 'expiring' ? 'row-expiring' : '') + '"><td>' + (i + 1) + '</td><td><strong>' + esc(item.name) + '</strong></td><td>' + esc(item.category) + '</td><td>' + item.totalQty + '</td><td><strong>' + item.remainingQty + '</strong></td><td>' + esc(item.unit) + '</td><td><span class="ba ' + sc + '">' + sl + ' (' + pct + '%)</span></td><td>' + expCell + '</td><td>' + acts + '</td></tr>';

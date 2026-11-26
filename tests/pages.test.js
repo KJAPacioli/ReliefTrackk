@@ -500,6 +500,19 @@ const SEED = () => ({
     const vis = () => [...tb.querySelectorAll('tr')].filter((r) => !r.classList.contains('es')).map((r) => r.children[1].textContent.trim()).sort();
     g('invFilterExpired').click(); assert.deepStrictEqual(vis(), ['Old Noodles']); g('invFilterExpiring').click(); assert.deepStrictEqual(vis(), ['Fresh Milk']);
     g('invFilterGood').click(); assert.deepStrictEqual(vis(), ['Rice 50kg']); g('invFilterLow').click(); assert.deepStrictEqual(vis(), ['Fresh Milk']); g('invFilterAll').click(); assert.strictEqual(vis().length, 4);
+    // Stock validity visualization: donut chart, legend filter, FEFO bars, and inline table meters
+    assert.ok(g('invValidityPanel') && g('invValidityDonut').querySelector('svg'), 'stock validity donut SVG renders');
+    assert.strictEqual(g('invValidPctText').textContent, '75%', '3 of 4 seed items are non-expired');
+    assert.strictEqual(g('invValiditySummaryBadge').textContent, '3 / 4 valid');
+    assert.strictEqual(g('invValidityDonut').querySelectorAll('circle[data-tier]').length, 4, '4 active validity tiers in donut');
+    const barNames = [...g('invValidityBars').querySelectorAll('.inv-life-name')].map((el) => el.textContent.trim());
+    assert.deepStrictEqual(barNames, ['Old Noodles', 'Fresh Milk', 'Rice 50kg', 'Blankets'], 'FEFO urgency order: expired -> soon -> high -> non-perishable');
+    assert.strictEqual(rowOf('Old Noodles').querySelector('.exp-meter-fill').style.width, '0%');
+    assert.ok(parseInt(rowOf('Rice 50kg').querySelector('.exp-meter-fill').style.width, 10) >= 70, 'long shelf-life shows high validity meter');
+    g('invValidityLegend').querySelector('[data-tier="soon"]').click();
+    assert.deepStrictEqual(vis(), ['Fresh Milk'], 'clicking legend tier filters Current Stock Monitoring');
+    g('invValidityLegend').querySelector('[data-tier="soon"]').click();
+    assert.strictEqual(vis().length, 4, 'clicking active legend tier again resets to all');
     // add with expiry (and an invalid one is refused)
     g('invName').value = 'Noodles'; g('invQty').value = '30'; g('invExpiry').value = dayOff(200); g('invAddBtn').click(); await wait(300);
     const n = Object.values(p.fb.getAt('inventory')).find((x) => x.name === 'Noodles'); assert.ok(n && n.remainingQty === 30 && n.expirationDate === dayOff(200) && !('batchNo' in n)); assert.strictEqual(g('invExpiry').value, '');
@@ -515,6 +528,10 @@ const SEED = () => ({
     assert.strictEqual(p.fb.getAt('inventory/inv_soon/remainingQty'), 20); assert.strictEqual(p.fb.getAt('inventory/inv_soon/expirationDate'), dayOff(500)); assert.deepStrictEqual(p.errors, []);
     const q = await openPage('dashboard.html', ['js/dashboard.js'], { seed: p.fb.getData(), signedIn: { uid: 'uid_admin' } }); await wait(300);   // statuses recompute from the saved dates
     assert.deepStrictEqual([q.d.getElementById('statInvExpiring').textContent, q.d.getElementById('statInvExpired').textContent], ['1', '1']);
+    assert.strictEqual(q.d.getElementById('invValidPctText').textContent, '80%', 'validity donut recomputes after adds/edits (4/5)');
+    assert.strictEqual(q.d.getElementById('invValiditySummaryBadge').textContent, '4 / 5 valid');
+    const qBarNames = [...q.d.getElementById('invValidityBars').querySelectorAll('.inv-life-name')].map((el) => el.textContent.trim());
+    assert.deepStrictEqual(qBarNames, ['Old Noodles', 'Rice 25kg', 'Noodles', 'Fresh Milk', 'Blankets'], 'FEFO order sorts within same tier by soonest expiry');
   });
   await t('qr-display: displays target beneficiary group and personal eligibility status for distribution schedules', async () => {
     const seed = SEED();

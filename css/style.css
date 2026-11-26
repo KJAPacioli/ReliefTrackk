@@ -591,6 +591,47 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 .alert-modal-btn{width:100%;height:44px;background:linear-gradient(135deg,var(--g4),var(--g3));border:none;border-radius:12px;color:#fff;font-family:inherit;font-weight:800;font-size:.86rem;cursor:pointer;transition:all .2s;box-shadow:0 4px 14px rgba(46,132,28,.3)}
 .alert-modal-btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(46,132,28,.45)}
 
+/* Inventory Stock Validity Visualization */
+.inv-vis-wrap{display:grid;grid-template-columns:minmax(290px,1fr) minmax(320px,1.25fr);gap:16px;margin-bottom:16px}
+.inv-vis-body{padding:16px}
+.inv-donut-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.inv-donut-wrap{position:relative;width:168px;height:168px;flex-shrink:0;margin:0 auto}
+.inv-donut-svg{width:168px;height:168px;display:block;transform:rotate(-90deg)}
+.inv-donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
+.inv-donut-pct{font-size:1.45rem;font-weight:900;color:var(--g1);line-height:1.1}
+.inv-donut-sub{font-size:.66rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px;margin-top:2px}
+.inv-legend{flex:1;min-width:190px;display:flex;flex-direction:column;gap:8px}
+.inv-legend-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid #e2ebd8;border-radius:10px;background:#fafdf8;cursor:pointer;transition:border-color .15s,background .15s;text-align:left;width:100%;font-family:inherit}
+.inv-legend-item:hover,.inv-legend-item.active{border-color:var(--g4);background:#eff8ea}
+.inv-legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.inv-legend-info{flex:1;min-width:0}
+.inv-legend-top{display:flex;justify-content:space-between;align-items:center;font-size:.75rem;font-weight:700;color:var(--g1);gap:6px}
+.inv-legend-sub{font-size:.67rem;color:var(--text-muted);margin-top:1px}
+.inv-legend-bar{height:4px;background:#e6eee0;border-radius:99px;margin-top:4px;overflow:hidden}
+.inv-legend-fill{height:100%;border-radius:99px;transition:width .3s ease}
+.inv-life-list{display:flex;flex-direction:column;gap:9px;max-height:276px;overflow-y:auto;padding-right:4px}
+.inv-life-empty{padding:24px 12px;text-align:center;font-size:.8rem;color:var(--text-muted)}
+.inv-life-row{padding:9px 11px;border:1px solid #e5eedf;border-radius:10px;background:#fcfefd}
+.inv-life-row.tier-expired{border-left:3px solid #e74c3c;background:#fff8f8}
+.inv-life-row.tier-expired .inv-life-track{background:#fadbd8}
+.inv-life-row.tier-soon{border-left:3px solid #f39c12;background:#fffcf4}
+.inv-life-row.tier-moderate{border-left:3px solid #6ec247}
+.inv-life-row.tier-high{border-left:3px solid #2e841c}
+.inv-life-row.tier-none{border-left:3px solid #5c7c8a}
+.inv-life-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.76rem;margin-bottom:5px}
+.inv-life-name{font-weight:800;color:var(--g1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inv-life-meta{font-size:.68rem;color:var(--text-muted);font-weight:700;white-space:nowrap}
+.inv-life-track{height:8px;background:#e8efe3;border-radius:99px;overflow:hidden;margin-bottom:5px}
+.inv-life-fill{height:100%;border-radius:99px;transition:width .35s ease}
+.inv-life-foot{display:flex;justify-content:space-between;align-items:center;font-size:.68rem;color:var(--text-muted);gap:6px;flex-wrap:wrap}
+.inv-tier-pill{display:inline-block;padding:1px 8px;border-radius:99px;font-weight:800;font-size:.64rem;letter-spacing:.2px}
+.exp-meter{margin-top:5px;display:flex;align-items:center;gap:6px}
+.exp-meter-track{flex:1;min-width:54px;max-width:92px;height:5px;background:#e6eee0;border-radius:99px;overflow:hidden}
+.exp-meter-fill{height:100%;border-radius:99px}
+.exp-meter-lbl{font-size:.64rem;font-weight:700;color:var(--text-muted);white-space:nowrap}
+@media(max-width:860px){.inv-vis-wrap{grid-template-columns:1fr}}
+@media(max-width:680px){.inv-donut-row{flex-direction:column;align-items:stretch}.inv-life-head{flex-wrap:wrap}}
+
 /* Pending Verifications Responsive Queue */
 .pv-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .pv-thumbs{display:inline-flex;gap:5px;flex-wrap:wrap;align-items:center}
