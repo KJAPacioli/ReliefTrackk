@@ -1,0 +1,794 @@
+const { JSDOM, VirtualConsole } = require('jsdom');
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const { makeFirebase } = require('./fakefb');
+const OUT = path.join(__dirname, '..');
+let passed = 0, failed = 0;
+async function t(name, fn) { try { await fn(); console.log('PASSED  ' + name); passed++; } catch (e) { console.log('FAILED  ' + name + '\n        ' + (e && e.stack || e)); failed++; } }
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function openPage(file, scripts, opts) {
+  opts = opts || {};
+  const fb = makeFirebase({ users: opts.users, signedIn: opts.signedIn });
+  if (opts.seed) fb.setData(opts.seed);
+  const filename = file.split('?')[0];
+  let html = fs.readFileSync(path.join(OUT, filename), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+  const errors = [], navs = [];
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', (e) => { if (/Not implemented: navigation/.test(e.message)) navs.push(e.message); else errors.push(e.message); });
+  vc.on('error', (...a) => errors.push(a.join(' ')));
+  const dom = new JSDOM(html, { url: 'https://relieftrack.test/' + file, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
+  const w = dom.window;
+  w.addEventListener('error', (e) => errors.push('window.error: ' + e.message));
+  w.firebase = fb.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+  Object.defineProperty(w, 'isSecureContext', { value: true });
+  w.confirm = () => true; w.alert = (m) => { (w.__alerts = w.__alerts || []).push(m); }; w.prompt = () => '5';
+  w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+  w.Html5Qrcode = function () { }; w.Html5Qrcode.getCameras = async () => [{ id: 1 }];
+  w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+  for (const s of scripts) w.eval(fs.readFileSync(path.join(OUT, s), 'utf8'));
+  return { w, d: w.document, fb, errors, navs };
+}
+const SEED = () => ({
+  staff: { uid_admin: { name: 'Ana Admin', username: 'admin1', role: 'admin' }, uid_staff: { name: 'Sam Staff', username: 'staff1', role: 'staff' }, uid_sys: { name: 'Sys Op', username: 'sys1', role: 'sysadmin' } },
+  staffRequests: { uid_new: { name: 'New Guy', username: 'newguy', requestedRole: 'staff', createdAt: 1 } },
+  residents: {
+    res_1700000000000_abcde: { id: 'res_1700000000000_abcde', name: 'Ana <b>Cruz</b>', address: '1 "Main" St', contact: '0912', purok: 'P1', familySize: 4, vulnerabilityStatus: 'senior', eligible: true, idType: 'PhilSys ID', idVerified: false, registeredAt: '2026-01-01T00:00:00Z', qrToken: 'a'.repeat(32) },
+    res_1700000000001_fghij: { id: 'res_1700000000001_fghij', name: 'Ben Reyes', address: '2 Side St', contact: '0913', familySize: 2, vulnerabilityStatus: 'none', eligible: false, registeredAt: '2026-01-02T00:00:00Z' },
+    res_1700000000002_klmno: { id: 'res_1700000000002_klmno', name: 'Ben Reyes', address: '2 Side St', contact: '0913', familySize: 2, vulnerabilityStatus: 'none', eligible: false, registeredAt: '2026-01-03T00:00:00Z' },
+  },
+  events: { evt_1: { id: 'evt_1', title: 'Relief <i>Day</i>', category: 'distribution', status: 'ongoing', eventDate: '2026-10-29', location: 'Hall', postedBy: 'Ana', items: { inv_1: { name: 'Rice', unit: 'kg', qty: 1 } } } },
+  inventory: { inv_1: { id: 'inv_1', name: 'Rice', category: 'food', totalQty: 100, remainingQty: 10, unit: 'kg' } },
+  announcements: { ann_1: { id: 'ann_1', title: '<script>alert(1)</script>', body: 'b"ody', category: 'general', postedBy: 'Ana', createdAt: '2026-10-01T00:00:00Z', active: true } },
+  scanLogs: { log_1: { id: 'log_1', name: 'Ana', address: 'x', result: 'duplicate', scannedBy: 'Sam', scannedAt: '2026-10-02T00:00:00Z' } },
+  inventoryMovements: {},
+});
+
+(async () => {
+  await t('dashboard (admin): loads with no runtime errors, renders data, escapes HTML, shows selectors', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_admin' } });
+    await wait(400);
+    assert.deepStrictEqual(p.errors, []);
+    assert.strictEqual(p.d.documentElement.style.visibility, '');
+    assert.ok(p.d.getElementById('resTbody').children.length === 3, 'residents rows');
+    assert.ok(!p.d.getElementById('resTbody').innerHTML.includes('<b>Cruz'), 'name must be escaped');
+    assert.ok(p.d.getElementById('resTbody').innerHTML.includes('possible duplicate'));
+    assert.ok(p.d.getElementById('dashEventSel').innerHTML.includes('Relief &lt;i&gt;Day'));
+    assert.strictEqual(p.d.getElementById('dashEventSel').value, 'evt_1');
+    assert.ok(p.d.getElementById('invCheckboxes').textContent.includes('Rice'));
+    assert.ok(p.d.getElementById('lowStockAlert').style.display === 'block');
+    assert.ok(/Rejected|Duplicate/.test(p.d.getElementById('recentTbody').textContent), 'duplicate shown as duplicate not Distributed');
+    assert.ok(!/✅ Distributed/.test(p.d.getElementById('recentTbody').textContent));
+    assert.ok(!p.d.getElementById('annListDash').innerHTML.includes('<script'));
+  });
+  await t('dashboard (admin): approve button works through delegated click and writes to DB', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_admin' } });
+    await wait(300);
+    const btn = p.d.querySelector('[data-act="approve"]'); assert.ok(btn, 'approve btn');
+    btn.click(); await wait(300);
+    const id = btn.dataset.id; assert.strictEqual(p.fb.getAt('residents/' + id + '/eligible'), true);
+    assert.ok(Object.values(p.fb.getAt('auditTrail')).some(a => a.action === 'APPROVE' && a.performedBy === 'Ana Admin'));
+    assert.deepStrictEqual(p.errors, []);
+  });
+  await t('dashboard (admin): scanning a new-format QR distributes once, then reports duplicate', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_admin' } });
+    await wait(300);
+    // Reach the scan handler through the real Html5Qrcode.start callback
+    let cb; p.w.Html5Qrcode = function () { this.start = async (c, o, onScan) => { cb = onScan; }; this.pause = () => { }; this.resume = () => { }; this.stop = async () => { }; this.clear = () => { }; }; p.w.Html5Qrcode.getCameras = async () => [{ id: 1 }];
+    p.d.getElementById('startBtn').click(); await wait(100);
+    assert.ok(cb, 'scanner started');
+    cb('RT1:' + 'a'.repeat(32)); await wait(400);
+    assert.ok(/Distributed to/.test(p.d.getElementById('scRes').textContent), p.d.getElementById('scRes').textContent);
+    assert.strictEqual(p.fb.getAt('inventory/inv_1/remainingQty'), 9);
+    cb('garbage'); await wait(50);                      // ignored while busy/debounced or invalid
+    await wait(2700); cb('{"id":"res_1700000000000_abcde"}'); await wait(400);   // legacy QR format, same household
+    assert.ok(/already claimed/.test(p.d.getElementById('scRes').textContent), p.d.getElementById('scRes').textContent);
+    assert.strictEqual(p.fb.getAt('inventory/inv_1/remainingQty'), 9);
+    assert.strictEqual(Object.keys(p.fb.getAt('claims/evt_1')).length, 1);
+  });
+  await t('dashboard (staff): admin-only controls and sections are hidden', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_staff' } });
+    await wait(300);
+    assert.deepStrictEqual(p.errors, []);
+    ['events', 'reports', 'users', 'audit', 'eligibility', 'announcements'].forEach(s => assert.strictEqual(p.d.querySelector('.nl[data-section="' + s + '"]').style.display, 'none', s));
+    assert.ok(p.d.querySelector('[data-admin-only]').hidden);
+    assert.ok(!p.d.querySelector('[data-act="approve"]') && !p.d.querySelector('[data-act="del"]'), 'no admin buttons for staff');
+    assert.ok(p.d.querySelector('[data-act="mark"]'), 'staff can still distribute');
+  });
+  await t('dashboard (sysadmin): users page lists staff + pending requests, can approve a request', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_sys' } });
+    await wait(300); p.d.querySelector('.nl[data-section="users"]').click(); await wait(300);
+    assert.ok(p.d.getElementById('reqTbody').textContent.includes('New Guy'));
+    assert.ok(p.d.getElementById('usersTbody').textContent.includes('Ana Admin'));
+    p.d.querySelector('[data-act="reqApprove"]').click(); await wait(300);
+    assert.strictEqual(p.fb.getAt('staff/uid_new/role'), 'staff'); assert.strictEqual(p.fb.getAt('staffRequests/uid_new'), null);
+    assert.deepStrictEqual(p.errors, []);
+  });
+  await t('dashboard: signed-out visitor is redirected and sees nothing', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: null });
+    await wait(300);
+    assert.strictEqual(p.d.documentElement.style.visibility, 'hidden'); assert.ok(p.navs.length >= 1, 'redirect attempted');
+  });
+  await t('dashboard: signed in but NOT an approved staff member is signed out and redirected', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_stranger' } });
+    await wait(300); assert.strictEqual(p.d.documentElement.style.visibility, 'hidden'); assert.ok(p.navs.length >= 1);
+  });
+  await t('staff-login: wrong password shows a friendly error; correct login for approved staff redirects', async () => {
+    const users = { 'admin1@relieftrack.local': { uid: 'uid_admin', pw: 'correct-horse' } };
+    const p = await openPage('staff-login.html', ['js/staff-login.js'], { seed: SEED(), users });
+    await wait(100);
+    p.d.getElementById('lU').value = 'Admin1'; p.d.getElementById('lP').value = 'nope'; p.d.getElementById('lBtn').click(); await wait(400);
+    assert.ok(/Invalid username or password/.test(p.d.getElementById('lErr').textContent));
+    p.d.getElementById('lP').value = 'correct-horse'; p.d.getElementById('lBtn').click(); await wait(300);
+    assert.ok(p.navs.length >= 1, 'redirect to dashboard');
+  });
+  await t('staff-login: unapproved account is told it is pending; sign-up creates a REQUEST only', async () => {
+    const users = { 'newguy@relieftrack.local': { uid: 'uid_new', pw: 'longpassword' } };
+    const p = await openPage('staff-login.html', ['js/staff-login.js'], { seed: SEED(), users });
+    await wait(100);
+    p.d.getElementById('lU').value = 'newguy'; p.d.getElementById('lP').value = 'longpassword'; p.d.getElementById('lBtn').click(); await wait(300);
+    assert.ok(/waiting for approval/.test(p.d.getElementById('lErr').textContent), p.d.getElementById('lErr').textContent);
+    p.d.getElementById('tabSignup').click();
+    p.d.getElementById('sN').value = 'Zed'; p.d.getElementById('sU').value = 'zed99'; p.d.getElementById('sP').value = 'longpassword'; p.d.getElementById('sP2').value = 'longpassword';
+    p.d.getElementById('sBtn').click(); await wait(300);
+    assert.ok(p.d.getElementById('sSuc').classList.contains('show'));
+    assert.strictEqual(p.fb.getAt('staffRequests/uid_zed99/requestedRole'), 'staff'); assert.strictEqual(p.fb.getAt('staff/uid_zed99'), null);
+    assert.ok(!/RELIEF2025|admin123|sysadmin123|staff123/.test(fs.readFileSync(path.join(OUT, 'staff-login.html'), 'utf8') + fs.readFileSync(path.join(OUT, 'js/staff-login.js'), 'utf8')));
+  });
+  await t('resident-register: validates, registers once (Enter key + double click), redirects with token (no recovery code)', async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    set('rN', 'Juan Dela Cruz'); set('rA', 'Purok 3, Sta. Fe'); set('rC', '12345'); set('rFsize', '3');
+    p.d.getElementById('rBtn').click(); assert.ok(/valid mobile/.test(p.d.getElementById('rErr').textContent));
+    set('rC', '0912 345 6789'); p.d.getElementById('rBtn').click(); assert.ok(/valid ID/.test(p.d.getElementById('rErr').textContent));
+    p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click(); p.d.getElementById('rBtn').click(); p.d.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter' }));
+    await wait(500);
+    assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1, 'exactly one record');
+    const token = p.w.sessionStorage.getItem('portalToken'); assert.ok(/^[0-9a-f]{32}$/.test(token));
+    assert.strictEqual(p.w.sessionStorage.getItem('recoveryCode'), null, 'no recovery code any more'); assert.strictEqual(p.w.sessionStorage.getItem('justRegistered'), '1');
+    assert.ok(!p.d.getElementById('fCode'), 'no recovery-code field on the page');
+    assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
+    assert.ok(!fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'no ID photo upload');
+  });
+  const findPage = async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    const reg = await p.w.registerResident({ name: 'Maria Santos', address: 'Somewhere 12', contact: '09123456789', purok: '', familySize: 2, vulnerabilityStatus: 'none', idType: 'Voter\'s ID' });
+    p.d.getElementById('tabFind').click(); return { p, reg };
+  };
+  const find = async (p, name, phone) => { p.d.getElementById('fN').value = name; p.d.getElementById('fPhone').value = phone; p.d.getElementById('fBtn').click(); await wait(300); };
+  await t('resident-register: Find My QR with name + registered mobile works; every mismatch gets one generic message', async () => {
+    const { p, reg } = await findPage();
+    assert.ok(!p.d.getElementById('fCode') && /Registered Mobile Number/.test(p.d.getElementById('fFind').textContent), 'phone field replaces the recovery code');
+    await find(p, 'maria santos', '09123456780'); const m1 = p.d.getElementById('fErr').textContent; assert.ok(/No matching account/.test(m1));
+    await find(p, 'Wrong Person', '09123456789'); assert.strictEqual(p.d.getElementById('fErr').textContent, m1, 'wrong name looks identical to wrong number');
+    await find(p, 'maria santos', '12345'); assert.ok(/valid|e\.g\. 09/.test(p.d.getElementById('fErr').textContent) && !/No matching/.test(p.d.getElementById('fErr').textContent));
+    await find(p, '', '09123456789'); assert.ok(/full name/.test(p.d.getElementById('fErr').textContent));
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null);
+    await find(p, 'maria santos', '0912 345 6789'); assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), reg.token);
+    assert.strictEqual(p.w.localStorage.getItem('rtFindFails'), null, 'success clears the failure counter'); assert.deepStrictEqual(p.errors, []);
+  });
+  await t('resident-register: 5 wrong attempts lock phone recovery for 15 minutes (even a correct entry is refused)', async () => {
+    const { p, reg } = await findPage();
+    for (let i = 0; i < 5; i++) await find(p, 'maria santos', '09000000000');
+    await find(p, 'maria santos', '09123456789');
+    assert.ok(/Too many unsuccessful attempts/.test(p.d.getElementById('fErr').textContent), p.d.getElementById('fErr').textContent); assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null);
+    const st = JSON.parse(p.w.localStorage.getItem('rtFindFails')); st.until = Date.now() - 1; p.w.localStorage.setItem('rtFindFails', JSON.stringify(st));    // lock expires
+    await find(p, 'maria santos', '09123456789'); assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), reg.token);
+  });
+  await t('resident-register: registering the same name + number again is refused with a pointer to Find My QR', async () => {
+    const { p } = await findPage();
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    p.d.getElementById('tabReg').click(); set('rN', 'Maria Santos'); set('rA', 'Purok 3, Sta. Fe'); set('rC', '09123456789'); set('rFsize', '2'); p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click(); await wait(400);
+    assert.ok(/already registered/.test(p.d.getElementById('rErr').textContent) && /Find My QR/.test(p.d.getElementById('rErr').textContent), p.d.getElementById('rErr').textContent);
+    assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1);
+  });
+  await t('qr-display: QR encodes only the opaque token; shows live status; no personal data in the QR; escapes text', async () => {
+    const token = 'd'.repeat(32);
+    const seed = { portal: { [token]: { name: 'Zed <img src=x>', address: 'Addr', purok: 'P', contact: '0912', familySize: 3, vulnerabilityStatus: 'pwd', idType: 'PWD ID', idVerified: false, eligible: true, eligibilityReason: 'Approved by Ana', revoked: false, lastClaimAt: 1700000000000, lastClaimTitle: 'Relief Day' } }, announcements: SEED().announcements };
+    const dom = await openPage('qr-display.html', [], { seed });
+    // sessionStorage must exist before the script runs: re-open with it pre-set
+    const fbx = makeFirebase({}); fbx.setData(seed);
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d2 = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d2.window; w.sessionStorage.setItem('portalToken', token);
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var ')); w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(300);
+    assert.strictEqual(w.document.getElementById('qrc').getAttribute('data-qr'), 'RT1:' + token);
+    assert.ok(!w.document.getElementById('qName').innerHTML.includes('<img'));
+    assert.strictEqual(w.document.getElementById('qName').textContent, 'Zed <img src=x>');
+    assert.strictEqual(w.document.getElementById('recoveryBox'), null, 'no recovery-code box on the portal');
+    assert.ok(/Eligible/.test(w.document.getElementById('eligibilityStatus').textContent)); assert.ok(/Received/.test(w.document.getElementById('qStatus').textContent));
+    assert.ok(!w.document.getElementById('annList').innerHTML.includes('<script'));
+    assert.ok(w.document.getElementById('step1').classList.contains('completed'));
+    assert.ok(w.document.getElementById('stepCurrentBadge').textContent.includes('Hakbang'));
+  });
+  await t('qr-display: Download QR Pass generates PDF file of the printable pass', async () => {
+    const token = 'f'.repeat(32);
+    const seed = { portal: { [token]: { name: 'Juan Dela Cruz', address: 'Purok 1', purok: '1', contact: '09120000000', familySize: 3, vulnerabilityStatus: 'pwd', idType: 'PhilSys ID', idVerified: true, eligible: true, revoked: false } } };
+    const fbx = makeFirebase({}); fbx.setData(seed);
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d2 = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d2.window; w.sessionStorage.setItem('portalToken', token);
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(300);
+
+    assert.strictEqual(w.document.getElementById('printStatus'), null, 'printStatus removed from printable pass');
+    assert.strictEqual(typeof w.buildPassPdf, 'function');
+    const dummyJpeg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xD9]);
+    const pdfBytes = w.buildPassPdf(dummyJpeg, 1000, 760, 'Juan Dela Cruz');
+    assert.ok(pdfBytes && pdfBytes.byteLength > 0, 'valid byte array');
+    const pdfStr = Buffer.from(pdfBytes).toString('latin1');
+    assert.ok(pdfStr.startsWith('%PDF-1.4'));
+    assert.ok(pdfStr.includes('/PassImg'));
+    assert.ok(pdfStr.includes('/Type /Page'));
+    assert.ok(pdfStr.includes('ReliefTrack QR Pass - Juan Dela Cruz'));
+    assert.ok(pdfStr.trim().endsWith('%%EOF'));
+  });
+  await t('qr-display: renders 3 resident portal cards (stepper tracker, events schedule, and claim history)', async () => {
+    const token = 'e'.repeat(32);
+    const seed = {
+      portal: {
+        [token]: {
+          name: 'Maria Santos', address: 'Purok 2', purok: '2', contact: '09123456789',
+          familySize: 4, vulnerabilityStatus: 'indigent', idType: 'PhilSys ID',
+          idVerified: true, eligible: true, eligibilityReason: 'Approved by Staff',
+          revoked: false, lastClaimAt: 1700000000000, lastClaimTitle: 'Typhoon Relief',
+          claims: {
+            evt_1: {
+              eventId: 'evt_1', eventTitle: 'Typhoon Relief', claimedAt: 1700000000000,
+              items: [{ name: 'Rice', qty: 5, unit: 'kg' }, { name: 'Canned Goods', qty: 3, unit: 'packs' }]
+            }
+          }
+        }
+      },
+      events: {
+        evt_next: {
+          id: 'evt_next', title: 'Community Distribution', category: 'distribution',
+          status: 'ongoing', eventDate: '2026-11-20', eventTime: '09:00', location: 'Barangay Hall',
+          items: { inv_rice: { name: 'Rice', qty: 5, unit: 'kg' } }
+        }
+      },
+      announcements: []
+    };
+    const fbx = makeFirebase({}); fbx.setData(seed);
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d.window; w.sessionStorage.setItem('portalToken', token);
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(300);
+
+    // Q1: Stepper tracker
+    assert.ok(w.document.getElementById('step1').classList.contains('completed'));
+    assert.ok(w.document.getElementById('step2').classList.contains('completed'));
+    assert.ok(w.document.getElementById('step3').classList.contains('completed'));
+    assert.ok(w.document.getElementById('step4').classList.contains('completed'));
+    assert.ok(w.document.getElementById('nextActionText').textContent.length > 10);
+
+    // Q2: Upcoming distribution schedule
+    const evList = w.document.getElementById('distEventsList');
+    assert.ok(evList.textContent.includes('Community Distribution'));
+    assert.ok(evList.textContent.includes('Rice (5 kg)'));
+
+    // Q3: Claim history
+    const chList = w.document.getElementById('claimHistoryList');
+    assert.ok(chList.textContent.includes('Typhoon Relief'));
+    assert.ok(chList.textContent.includes('Rice (5 kg)'));
+    assert.ok(chList.textContent.includes('Canned Goods (3 packs)'));
+  });
+  await t('dashboard: dedicated Residents ID Verification queue displays pending submissions and allows admin approval', async () => {
+    const seed = SEED();
+    seed.residents.res_pending_photo = {
+      id: 'res_pending_photo',
+      name: 'Elena Ramos',
+      address: 'Purok 5',
+      purok: '5',
+      contact: '09181234567',
+      familySize: 3,
+      vulnerabilityStatus: 'senior',
+      idType: 'Senior ID',
+      idVerified: false,
+      eligible: false,
+      idPhoto: 'data:image/jpeg;base64,sampleFakePhotoData',
+      idPhotoStatus: 'pending',
+      idPhotoSubmittedAt: Date.now(),
+      registeredAt: Date.now()
+    };
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
+    await wait(300);
+
+    // Check that ID Verification queue renders Elena Ramos
+    const queueTbody = p.d.getElementById('idVerifyTbody');
+    assert.ok(queueTbody.textContent.includes('Elena Ramos'));
+    assert.ok(queueTbody.textContent.includes('Senior ID'));
+    assert.strictEqual(p.d.getElementById('idVerifyBadge').textContent, '1 pending');
+
+    // Click Approve ID
+    const approveIdBtn = queueTbody.querySelector('[data-act="approveId"]');
+    assert.ok(approveIdBtn, 'approve button exists');
+    approveIdBtn.click();
+    await wait(500);
+
+    // Verify DB update
+    assert.strictEqual(p.fb.getAt('residents/res_pending_photo/idVerified'), true);
+    assert.strictEqual(p.fb.getAt('residents/res_pending_photo/idPhotoStatus'), 'verified');
+
+    // Verify Elena Ramos is removed from the pending queue
+    assert.ok(!p.d.getElementById('idVerifyTbody').textContent.includes('Elena Ramos'));
+    assert.strictEqual(p.d.getElementById('idVerifyBadge').textContent, '0 pending');
+  });
+  await t('resident-register: validates standardized name and rejects non-Sta. Fe addresses', async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+
+    // 1. Structured name with single-letter initial prompts for full middle surname
+    set('rFirstName', 'Maria');
+    set('rLastName', 'Santos');
+    set('rMiddleName', 'A');
+    p.d.getElementById('rMiddleName').dispatchEvent(new p.w.Event('input'));
+    set('rA', 'Purok 1, Barangay Sta. Fe, San Marcelino, Zambales');
+    set('rC', '09123456789');
+    p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click();
+    assert.ok(/hindi lamang initial/.test(p.d.getElementById('rErr').textContent));
+
+    // 2. Reject address outside Barangay Sta. Fe
+    set('rMiddleName', 'Aquino');
+    p.d.getElementById('rMiddleName').dispatchEvent(new p.w.Event('input'));
+    set('rA', 'Barangay Barretto, Olongapo City');
+    p.d.getElementById('rBtn').click();
+    assert.ok(/Barangay Sta\. Fe/.test(p.d.getElementById('rErr').textContent));
+
+    // 3. Valid Sta. Fe address succeeds
+    set('rA', 'Purok 2, Barangay Sta. Fe, San Marcelino, Zambales');
+    p.d.getElementById('rBtn').click();
+    await wait(500);
+    assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1);
+  });
+  await t('qr-display: layout utilizes whitespace with 2-column grid and prominent announcements', async () => {
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8');
+    assert.ok(html.includes('portal-grid'), 'portal-grid layout exists');
+    assert.ok(html.includes('portal-col-left'), 'left column exists');
+    assert.ok(html.includes('portal-col-right'), 'right column exists');
+    // Ensure announcements panel is defined in right column before distEventsPanel
+    const annIdx = html.indexOf('id="annPanel"');
+    const evtIdx = html.indexOf('id="distEventsPanel"');
+    const claimIdx = html.indexOf('id="claimHistoryPanel"');
+    const profileIdx = html.indexOf('id="qProfileCard"');
+    assert.ok(annIdx !== -1 && evtIdx !== -1 && annIdx < evtIdx, 'announcements are prominent above events');
+    assert.ok(claimIdx !== -1 && profileIdx !== -1 && claimIdx < profileIdx, 'profile card is below claim history');
+    assert.ok(html.includes('id="annModal"'), 'announcement detail modal exists');
+    assert.ok(html.includes('ann-scroll-wrap'), 'scrollable wrap for announcements exists');
+  });
+  await t('qr-display: announcements can be clicked to open modal with full message and picture', async () => {
+    const seed = SEED();
+    const token = 'c'.repeat(32);
+    seed.portal = {
+      [token]: {
+        name: 'Maria Clara',
+        address: 'Purok 1, Barangay Sta. Fe, San Marcelino, Zambales',
+        purok: '1',
+        contact: '09123456789',
+        familySize: 3,
+        vulnerabilityStatus: 'none',
+        eligible: true,
+        idType: 'PhilSys ID',
+        idVerified: true
+      }
+    };
+    seed.announcements = {
+      ann_photo: {
+        id: 'ann_photo',
+        title: 'Bantay Bagyo Advisory',
+        body: 'Mangyaring maghanda sa posibleng pagbaha sa Purok 1.',
+        category: 'Notice',
+        image: 'data:image/jpeg;base64,sampleAnnImageString',
+        createdAt: Date.now()
+      }
+    };
+    const fbx = makeFirebase({}); fbx.setData(seed);
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d.window; w.sessionStorage.setItem('portalToken', token);
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(400);
+
+    const annItem = w.document.querySelector('.portal-ann-item');
+    assert.ok(annItem, 'announcement item rendered');
+    assert.ok(annItem.textContent.includes('Bantay Bagyo Advisory'));
+
+    // Modal initially closed
+    const modal = w.document.getElementById('annModal');
+    assert.ok(!modal.classList.contains('open'));
+
+    // Click announcement item
+    annItem.click();
+    assert.ok(modal.classList.contains('open'), 'modal opens on click');
+    assert.strictEqual(w.document.getElementById('modalAnnTitle').textContent, 'Bantay Bagyo Advisory');
+    assert.strictEqual(w.document.getElementById('modalAnnBody').textContent, 'Mangyaring maghanda sa posibleng pagbaha sa Purok 1.');
+    assert.strictEqual(w.document.getElementById('modalAnnImg').src, 'data:image/jpeg;base64,sampleAnnImageString');
+
+    // Close modal
+    w.document.getElementById('annModalCloseBtn').click();
+    assert.ok(!modal.classList.contains('open'), 'modal closes on close button');
+  });
+  const dayOff = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
+  await t('dashboard: inventory shows Expiration Date with Expired / Expiring Soon / Good status, KPIs, filters; no Batch/Lot anywhere', async () => {
+    const seed = SEED();
+    seed.inventory = {
+      inv_exp: { id: 'inv_exp', name: 'Old Noodles', category: 'food', totalQty: 100, remainingQty: 90, unit: 'pack', expirationDate: dayOff(-5), batchNo: 'LEGACY-LOT' },
+      inv_soon: { id: 'inv_soon', name: 'Fresh Milk', category: 'food', totalQty: 100, remainingQty: 10, unit: 'carton', expirationDate: dayOff(12) },
+      inv_good: { id: 'inv_good', name: 'Rice 50kg', category: 'food', totalQty: 100, remainingQty: 80, unit: 'sack', expirationDate: dayOff(400) },
+      inv_none: { id: 'inv_none', name: 'Blankets', category: 'non-food', totalQty: 50, remainingQty: 50, unit: 'pc' }
+    };
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } }); await wait(300);
+    const g = (id) => p.d.getElementById(id), tb = g('invTbody');
+    assert.ok(g('invExpiry') && g('invExpiry').type === 'date', 'expiration date field on the add form'); assert.strictEqual(g('invBatch'), null);
+    assert.ok(!/batch|\blot\b/i.test(g('sec-inventory').textContent), 'no Batch/Lot wording anywhere (legacy values are not displayed)'); assert.ok(!/LEGACY-LOT/.test(tb.textContent));
+    assert.strictEqual(g('invTbody').closest('table').querySelectorAll('thead th').length, 9);
+    const rowOf = (name) => [...tb.querySelectorAll('tr')].find((r) => r.textContent.includes(name));
+    assert.ok(/Expired/.test(rowOf('Old Noodles').textContent) && rowOf('Old Noodles').classList.contains('row-expired') && /5d ago/.test(rowOf('Old Noodles').textContent));
+    assert.ok(/Expiring Soon/.test(rowOf('Fresh Milk').textContent) && rowOf('Fresh Milk').classList.contains('row-expiring') && /12d left/.test(rowOf('Fresh Milk').textContent));
+    assert.ok(/Good/.test(rowOf('Rice 50kg').textContent) && rowOf('Rice 50kg').querySelector('.exp-badge.good')); assert.ok(/No expiry date/.test(rowOf('Blankets').textContent));
+    assert.ok(rowOf('Old Noodles').textContent.includes(dayOff(-5)), 'the expiration date itself is shown');
+    assert.deepStrictEqual([g('statInvTotal').textContent, g('statInvLow').textContent, g('statInvExpiring').textContent, g('statInvExpired').textContent], ['4', '1', '1', '1']);
+    const vis = () => [...tb.querySelectorAll('tr')].filter((r) => !r.classList.contains('es')).map((r) => r.children[1].textContent.trim()).sort();
+    g('invFilterExpired').click(); assert.deepStrictEqual(vis(), ['Old Noodles']); g('invFilterExpiring').click(); assert.deepStrictEqual(vis(), ['Fresh Milk']);
+    g('invFilterGood').click(); assert.deepStrictEqual(vis(), ['Rice 50kg']); g('invFilterLow').click(); assert.deepStrictEqual(vis(), ['Fresh Milk']); g('invFilterAll').click(); assert.strictEqual(vis().length, 4);
+    // add with expiry (and an invalid one is refused)
+    g('invName').value = 'Noodles'; g('invQty').value = '30'; g('invExpiry').value = dayOff(200); g('invAddBtn').click(); await wait(300);
+    const n = Object.values(p.fb.getAt('inventory')).find((x) => x.name === 'Noodles'); assert.ok(n && n.remainingQty === 30 && n.expirationDate === dayOff(200) && !('batchNo' in n)); assert.strictEqual(g('invExpiry').value, '');
+    // edit details incl. expiry
+    p.d.querySelector('[data-act="editInv"][data-id="inv_good"]').click(); assert.ok(g('invEditModal').classList.contains('open')); assert.strictEqual(g('invEditExpiry').value, dayOff(400)); assert.ok(/80 of 100/.test(g('invEditInfo').textContent) && /Good/.test(g('invEditInfo').textContent));
+    g('invEditExpiry').value = dayOff(3); g('invEditName').value = 'Rice 25kg'; g('invEditSave').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('inventory/inv_good/expirationDate'), dayOff(3)); assert.strictEqual(p.fb.getAt('inventory/inv_good/name'), 'Rice 25kg'); assert.strictEqual(p.fb.getAt('inventory/inv_good/remainingQty'), 80);
+    p.d.querySelector('[data-act="editInv"][data-id="inv_good"]').click(); g('invEditExpiry').type = 'text'; g('invEditExpiry').value = '2026-02-31'; g('invEditSave').click();   // (a real date picker cannot produce this; guard anyway) await wait(200); assert.ok((p.w.__alerts || []).some((m) => /valid expiration date/.test(m))); assert.strictEqual(p.fb.getAt('inventory/inv_good/expirationDate'), dayOff(3));
+    g('invEditCancel').click();
+    // restock with a new expiry
+    const answers = ['10', dayOff(500)]; p.w.prompt = () => answers.shift();
+    p.d.querySelector('[data-act="restock"][data-id="inv_soon"]').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('inventory/inv_soon/remainingQty'), 20); assert.strictEqual(p.fb.getAt('inventory/inv_soon/expirationDate'), dayOff(500)); assert.deepStrictEqual(p.errors, []);
+    const q = await openPage('dashboard.html', ['js/dashboard.js'], { seed: p.fb.getData(), signedIn: { uid: 'uid_admin' } }); await wait(300);   // statuses recompute from the saved dates
+    assert.deepStrictEqual([q.d.getElementById('statInvExpiring').textContent, q.d.getElementById('statInvExpired').textContent], ['1', '1']);
+  });
+  await t('qr-display: displays target beneficiary group and personal eligibility status for distribution schedules', async () => {
+    const seed = SEED();
+    const token = 'd'.repeat(32);
+    seed.portal = {
+      [token]: {
+        name: 'Lola Remedios',
+        address: 'Purok 1, Barangay Sta. Fe, San Marcelino, Zambales',
+        purok: 'Purok 1',
+        contact: '09123456789',
+        familySize: 2,
+        vulnerabilityStatus: 'senior',
+        eligible: true,
+        idType: 'Senior ID',
+        idVerified: true
+      }
+    };
+    seed.events = {
+      evt_senior: {
+        id: 'evt_senior',
+        title: 'Senior Citizen Cash & Food Subsidy',
+        category: 'distribution',
+        eventDate: '2026-12-01',
+        eventTime: '09:00',
+        location: 'Barangay Hall',
+        targetGroup: 'senior,pwd',
+        targetPurok: 'Purok 1,Purok 2',
+        status: 'upcoming',
+        items: { inv_1: { name: 'Rice', qty: 10, unit: 'kg' } }
+      },
+      evt_pwd: {
+        id: 'evt_pwd',
+        title: 'PWD Assistive Relief',
+        category: 'distribution',
+        eventDate: '2026-12-02',
+        eventTime: '10:00',
+        location: 'Covered Court',
+        targetGroup: 'pwd',
+        targetPurok: 'Purok 5',
+        status: 'upcoming',
+        items: { inv_2: { name: 'Hygiene Kit', qty: 1, unit: 'box' } }
+      }
+    };
+    const fbx = makeFirebase({}); fbx.setData(seed);
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d.window; w.sessionStorage.setItem('portalToken', token);
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(400);
+
+    const evList = w.document.getElementById('distEventsList');
+    assert.ok(evList.textContent.includes('Senior Citizen Cash & Food Subsidy'));
+    assert.ok(evList.textContent.includes('[✓ Kasama ang Inyong Sambahayan]'));
+
+    // PWD event shows resident is not targeted
+    assert.ok(evList.textContent.includes('PWD Assistive Relief'));
+    assert.ok(evList.textContent.includes('Para sa PWD (May Kapansanan) Lamang'));
+    assert.ok(evList.textContent.includes('hindi po kayo kabilang sa batch na ito'));
+  });
+  await t('index.js: announcements are escaped on the public page', async () => {
+    const fbx = makeFirebase({}); fbx.setData({ announcements: SEED().announcements });
+    const d = new JSDOM('<div id="greeting"></div><button id="residentBtn"></button><button id="staffBtn"></button><div id="pubAnnouncements" style="display:none"><div id="pubAnnList"></div></div>', { runScripts: 'outside-only', url: 'https://relieftrack.test/' });
+    const w = d.window; w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var ')); w.eval(fs.readFileSync(path.join(OUT, 'js/index.js'), 'utf8'));
+    await wait(300);
+    assert.ok(w.document.getElementById('pubAnnList').innerHTML.includes('&lt;script&gt;')); assert.ok(!w.document.getElementById('pubAnnList').querySelector('script'));
+  });
+
+  // ───────────────────────── improvements round: APPROVE ALL, event targets, purok population, phone recovery on staff side ─────────────────────────
+  const RID = (n) => 'res_17000000000' + String(n).padStart(2, '0') + '_abcde';
+  const mkRes = (n, o) => Object.assign({ id: RID(n), name: 'Resident ' + n, address: n + ' St, Sta. Fe', contact: '09' + String(100000000 + n), purok: 'Purok 1', familySize: 2, vulnerabilityStatus: 'none', eligible: false, registeredAt: '2026-01-0' + n + 'T00:00:00Z' }, o || {});
+  const adminPage = async (seed, extra) => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], Object.assign({ seed: seed, signedIn: { uid: 'uid_admin' } }, extra));
+    const want = Object.keys(seed.residents || {}).length;                       // wait until the dashboard has actually rendered its data
+    for (let i = 0; i < 60 && want && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
+    return p;
+  };
+  const baseSeed = (residents, extra) => Object.assign(SEED(), { residents: residents, eligibilityCriteria: { requireIdVerification: false, minFamilySize: 0 } }, extra || {});
+  const resMap = (list) => list.reduce((m, r) => { m[r.id] = r; return m; }, {});
+
+  await t('APPROVE ALL: renamed button, confirmation, success message; approves only pending; second click finds nothing; cancel does nothing', async () => {
+    const seed = baseSeed(resMap([mkRes(1), mkRes(2), mkRes(3, { eligible: true, approvedBy: 'Ana' }), mkRes(4, { revoked: true }), mkRes(5, { idPhotoStatus: 'rejected' })]));
+    const p = await adminPage(seed); await wait(300);
+    const btn = p.d.getElementById('bulkApproveBtn'); assert.strictEqual(btn.textContent.trim(), 'APPROVE ALL'); assert.ok(!/Bulk/i.test(p.d.getElementById('sec-residents').textContent));
+    const confirms = []; p.w.confirm = (m) => { confirms.push(m); return false; };
+    btn.click(); await wait(300); assert.strictEqual(confirms.length, 1); assert.ok(/APPROVE ALL: approve 2 pending/.test(confirms[0]), confirms[0]);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/eligible'), false, 'cancelled confirmation changes nothing');
+    p.w.confirm = (m) => { confirms.push(m); return true; };
+    btn.click(); for (let i = 0; i < 40 && p.fb.getAt('residents/' + RID(1) + '/eligible') !== true; i++) await wait(50); await wait(100);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/eligible'), true); assert.strictEqual(p.fb.getAt('residents/' + RID(2) + '/eligible'), true);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(4) + '/eligible'), false); assert.strictEqual(p.fb.getAt('residents/' + RID(5) + '/eligible'), false);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(3) + '/approvedBy'), 'Ana', 'already-approved record untouched');
+    assert.ok((p.w.__alerts || []).some((m) => /Success: 2 residents approved/.test(m)), JSON.stringify(p.w.__alerts));
+    assert.ok(Object.values(p.fb.getAt('auditTrail') || {}).some((a) => a.action === 'BULK_APPROVE'));
+    const n = (p.w.__alerts || []).length; btn.click(); await wait(500);
+    assert.ok(/no pending residents|No residents were approved/i.test(p.w.__alerts[n]) && !/Success/.test(p.w.__alerts[n]), p.w.__alerts[n]);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(3) + '/approvedBy'), 'Ana');
+    const q = await adminPage(p.fb.getData()); await wait(300);     // statistics after the change (live in production)
+    assert.strictEqual(q.d.getElementById('statElig').textContent, '3'); assert.strictEqual(q.d.getElementById('statPend').textContent, '3', 'approved households now await distribution');
+    assert.strictEqual(q.d.querySelector('#pendingApprovalAlert .pa-count').textContent, '1', 'only the ID-rejected household still needs a decision'); assert.deepStrictEqual(p.errors, []);
+  });
+  await t('APPROVE ALL respects "require ID verification" (unverified are skipped and reported)', async () => {
+    const seed = baseSeed(resMap([mkRes(1, { idVerified: true }), mkRes(2)])); seed.eligibilityCriteria.requireIdVerification = true;
+    const p = await adminPage(seed); await wait(300); p.d.getElementById('bulkApproveBtn').click(); await wait(600);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/eligible'), true); assert.strictEqual(p.fb.getAt('residents/' + RID(2) + '/eligible'), false);
+    assert.ok((p.w.__alerts || []).some((m) => /1 resident approved/.test(m) && /1 skipped/.test(m)), JSON.stringify(p.w.__alerts));
+  });
+
+  const wrapState = (p, wrapId) => { const boxes = [...p.d.querySelectorAll('#' + wrapId + ' input[type="checkbox"]')]; return { all: boxes.find((b) => b.value === 'all'), opts: boxes.filter((b) => b.value !== 'all') }; };
+  const tick = (p, el, v) => { el.checked = v; el.dispatchEvent(new p.w.Event('change', { bubbles: true })); };
+  await t('events: target options match the registration form (one shared list) and everything starts selected', async () => {
+    const p = await adminPage(SEED()); await wait(200);
+    const reg = [...new JSDOM(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')).window.document.querySelectorAll('#rPurokSelect option')].map((o) => o.value).filter(Boolean);
+    const { all, opts } = wrapState(p, 'evtTargetPuroksWrap');
+    assert.deepStrictEqual(opts.map((o) => o.value), reg, 'event puroks == registration puroks'); assert.deepStrictEqual(opts.map((o) => o.value), Array.from(p.w.PUROK_OPTIONS));
+    assert.ok(all.checked && opts.every((o) => o.checked)); assert.strictEqual(p.d.getElementById('evtTargetPurok').value, 'all'); assert.strictEqual(wrapState(p, 'evtTargetGroupsWrap').opts.length, 5);
+  });
+  await t('events: ticking All selects every purok/beneficiary option; unticking one clears All; re-ticking all sets All; hidden value follows', async () => {
+    const p = await adminPage(SEED()); await wait(200);
+    for (const [wrapId, hid, count] of [['evtTargetPuroksWrap', 'evtTargetPurok', 5], ['evtTargetGroupsWrap', 'evtTargetGroup', 5]]) {
+      let w = wrapState(p, wrapId); assert.strictEqual(w.opts.length, count);
+      tick(p, w.all, false); assert.ok(w.opts.every((o) => !o.checked), 'unticking All clears the options'); assert.strictEqual(p.d.getElementById(hid).value, '');
+      tick(p, w.all, true); assert.ok(w.opts.every((o) => o.checked), 'ticking All selects every option'); assert.strictEqual(p.d.getElementById(hid).value, 'all');
+      tick(p, w.opts[1], false); assert.strictEqual(w.all.checked, false, 'unticking one option unticks All');
+      assert.strictEqual(p.d.getElementById(hid).value, w.opts.filter((o) => o.checked).map((o) => o.value).join(','));
+      assert.ok(w.opts[0].checked && w.opts[2].checked, 'the other options stay ticked');
+      tick(p, w.opts[1], true); assert.strictEqual(w.all.checked, true, 'ticking the last missing option ticks All'); assert.strictEqual(p.d.getElementById(hid).value, 'all');
+      tick(p, w.all, false); w.opts.forEach((o) => tick(p, o, true)); assert.strictEqual(w.all.checked, true, 'ticking every option by hand ticks All');
+    }
+  });
+  await t('events: creating an event saves the exact selection; "All" saves as all; empty selection is refused', async () => {
+    const p = await adminPage(SEED()); await wait(200);
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    set('evtTitle', 'Health Mission'); set('evtCat', 'meeting'); set('evtDate', '2026-12-10');
+    const pw = wrapState(p, 'evtTargetPuroksWrap'), gw = wrapState(p, 'evtTargetGroupsWrap');
+    tick(p, pw.all, false); tick(p, pw.opts[0], true); tick(p, pw.opts[2], true); tick(p, gw.opts[0], false);   // Purok 1 + Purok 3; all groups but one
+    p.d.getElementById('evtAddBtn').click(); await wait(400);
+    let ev = Object.values(p.fb.getAt('events')).find((e) => e.title === 'Health Mission'); assert.ok(ev);
+    assert.strictEqual(ev.targetPurok, 'Purok 1,Purok 3'); assert.strictEqual(ev.targetGroup, gw.opts.slice(1).map((o) => o.value).join(','));
+    assert.ok(pw.all.checked && pw.opts.every((o) => o.checked), 'form resets to All selected');
+    set('evtTitle', 'Everyone'); set('evtCat', 'meeting'); set('evtDate', '2026-12-11'); p.d.getElementById('evtAddBtn').click(); await wait(400);
+    ev = Object.values(p.fb.getAt('events')).find((e) => e.title === 'Everyone'); assert.strictEqual(ev.targetPurok, 'all'); assert.strictEqual(ev.targetGroup, 'all');
+    set('evtTitle', 'Nobody'); tick(p, pw.all, false); const before = Object.keys(p.fb.getAt('events')).length; p.d.getElementById('evtAddBtn').click(); await wait(300);
+    assert.strictEqual(Object.keys(p.fb.getAt('events')).length, before); assert.ok((p.w.__alerts || []).some((m) => /at least one target/.test(m)));
+  });
+  await t('events: editing an existing event shows its saved targets, saves changes, and "All" round-trips', async () => {
+    const seed = SEED(); seed.events.evt_1.targetPurok = 'Purok 1,Purok 3'; seed.events.evt_1.targetGroup = 'senior'; seed.events.evt_2 = { id: 'evt_2', title: 'For All', category: 'meeting', status: 'upcoming', eventDate: '2026-12-01', location: 'Hall', targetGroup: 'all', targetPurok: 'all' };
+    const p = await adminPage(seed); await wait(300);
+    p.d.querySelector('[data-act="editEvt"][data-id="evt_1"]').click(); assert.ok(p.d.getElementById('evtEditModal').classList.contains('open'));
+    let pw = wrapState(p, 'evtEditTargetPuroksWrap'), gw = wrapState(p, 'evtEditTargetGroupsWrap');
+    assert.deepStrictEqual(pw.opts.filter((o) => o.checked).map((o) => o.value), ['Purok 1', 'Purok 3']); assert.strictEqual(pw.all.checked, false);
+    assert.deepStrictEqual(gw.opts.filter((o) => o.checked).map((o) => o.value), ['senior']); assert.strictEqual(p.d.getElementById('evtEditTargetPurok').value, 'Purok 1,Purok 3');
+    tick(p, pw.opts[1], true); p.d.getElementById('evtEditSave').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('events/evt_1/targetPurok'), 'Purok 1,Purok 2,Purok 3'); assert.strictEqual(p.fb.getAt('events/evt_1/targetGroup'), 'senior'); assert.ok(!p.d.getElementById('evtEditModal').classList.contains('open'));
+    p.d.querySelector('[data-act="editEvt"][data-id="evt_1"]').click(); pw = wrapState(p, 'evtEditTargetPuroksWrap'); tick(p, pw.all, true); p.d.getElementById('evtEditSave').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('events/evt_1/targetPurok'), 'all');
+    const q = await adminPage(p.fb.getData()); await wait(300);   // reload: saved values are shown again
+    q.d.querySelector('[data-act="editEvt"][data-id="evt_1"]').click(); pw = wrapState(q, 'evtEditTargetPuroksWrap'); assert.ok(pw.all.checked && pw.opts.every((o) => o.checked));
+    assert.deepStrictEqual(wrapState(q, 'evtEditTargetGroupsWrap').opts.filter((o) => o.checked).map((o) => o.value), ['senior']);
+    q.d.querySelector('[data-act="editEvt"][data-id="evt_2"]').click(); assert.ok(wrapState(q, 'evtEditTargetPuroksWrap').all.checked && wrapState(q, 'evtEditTargetGroupsWrap').all.checked, 'an "all" event opens with everything ticked');
+    q.d.getElementById('evtEditSave').click(); await wait(300); assert.ok((q.w.__alerts || []).some((m) => /No changes/.test(m))); assert.deepStrictEqual(q.errors, []);
+  });
+  await t('events: a distribution is only claimable by residents inside the saved purok target (edit changes who matches)', async () => {
+    const seed = baseSeed(resMap([mkRes(1, { eligible: true, purok: 'Purok 2' })])); seed.events.evt_1.targetPurok = 'Purok 1'; seed.inventory.inv_1.remainingQty = 50;
+    const p = await adminPage(seed); await wait(200);
+    const bad = await p.w.claimRelief('evt_1', RID(1)); assert.strictEqual(bad.status, 'wrongpurok');
+    await p.w.updateEvent('evt_1', { title: 'Relief', eventDate: '2026-10-29', location: 'Hall', targetGroup: 'all', targetPurok: ['Purok 2'] });
+    const good = await p.w.claimRelief('evt_1', RID(1)); assert.strictEqual(good.status, 'ok');
+  });
+
+  await t('dashboard: "Resident Population by Purok" shows Purok 1-5 only, live counts, members, share, a "no valid purok" row with a prompt to fix it, and the total', async () => {
+    const list = [mkRes(1, { purok: 'Purok 1', familySize: 4 }), mkRes(2, { purok: 'Purok 1', familySize: 2 }), mkRes(3, { purok: 'Sitio Pasbul', familySize: 3 }), mkRes(4, { purok: '', address: 'Blk 1, Purok 5, Sta. Fe', familySize: 1 }), mkRes(5, { purok: '', address: 'unknown place', familySize: 2 })];
+    const p = await adminPage(baseSeed(resMap(list))); await wait(300);
+    assert.ok(/Resident Population by Purok/.test(p.d.getElementById('purokPanel').textContent));
+    const rows = {}; [...p.d.querySelectorAll('#purokTbody tr')].forEach((tr) => { const c = [...tr.children].map((x) => x.textContent.trim()); rows[c[0]] = c; });
+    assert.deepStrictEqual(Object.keys(rows), ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5', 'No valid purok'], 'exactly Purok 1-5 plus the fix-me row');
+    assert.strictEqual(rows['Purok 1'][1], '2'); assert.strictEqual(rows['Purok 1'][2], '6'); assert.strictEqual(rows['Purok 5'][1], '1'); assert.strictEqual(rows['Purok 2'][1], '0'); assert.strictEqual(rows['No valid purok'][1], '2'); assert.ok(/40%/.test(rows['Purok 1'][3]));
+    assert.strictEqual(p.d.getElementById('purokTotal').textContent, '5'); assert.strictEqual(p.d.getElementById('purokMembers').textContent, '12'); assert.strictEqual(p.d.getElementById('purokTotalBadge').textContent, '5 residents');
+    assert.strictEqual(p.d.getElementById('statTotal').textContent, '5', 'total equals the dashboard household total');
+    const nt = p.d.getElementById('purokNotice'); assert.ok(!nt.hidden && /2 households have no valid purok/.test(nt.textContent) && /Purok 1–5/.test(nt.textContent));
+    p.d.getElementById('purokFixBtn').click(); assert.strictEqual(p.d.getElementById('resPurokFilter').value, 'none'); assert.ok(p.d.getElementById('sec-residents').classList.contains('active') || p.d.getElementById('sec-residents').style.display !== 'none');
+    assert.deepStrictEqual([...p.d.querySelectorAll('#resTbody tr')].filter((r) => !r.classList.contains('es')).length, 2, 'the filter lists exactly the two households to fix');
+    assert.ok(!/\b(25|30|18|22|15|20)\b Residents/.test(p.d.getElementById('purokPanel').textContent), 'no hard-coded sample numbers');
+    const e = await adminPage(baseSeed({})); await wait(200); assert.ok(/No residents registered yet/.test(e.d.getElementById('purokTbody').textContent)); assert.strictEqual(e.d.getElementById('purokTotal').textContent, '0'); assert.ok(e.d.getElementById('purokNotice').hidden);
+    assert.deepStrictEqual(p.errors, []);
+  });
+  await t('beneficiaries purok filter offers only Purok 1-5 (+ "no valid purok") and filters correctly', async () => {
+    const list = [mkRes(1, { purok: 'Purok 1' }), mkRes(2, { purok: 'Purok 2' }), mkRes(3, { purok: 'Purok 2' }), mkRes(4, { purok: 'Sitio Old' })];
+    const p = await adminPage(baseSeed(resMap(list))); await wait(300); p.d.querySelector('.nl[data-section="residents"]').click();
+    const f = p.d.getElementById('resPurokFilter'); assert.deepStrictEqual([...f.options].map((o) => o.value), ['all', 'Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5', 'none']);
+    const names = () => [...p.d.querySelectorAll('#resTbody tr')].filter((r) => !r.classList.contains('es')).map((r) => r.textContent).join('|');
+    f.value = 'Purok 2'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 2/.test(names()) && /Resident 3/.test(names()) && !/Resident 1/.test(names()));
+    f.value = 'none'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 4/.test(names()) && !/Resident 1/.test(names())); f.value = 'all'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 1/.test(names()) && /Resident 4/.test(names()));
+  });
+  await t('no outdated purok/sitio option remains anywhere in the pages (registration, events, filters, modals)', async () => {
+    for (const f of ['index.html', 'resident-register.html', 'qr-display.html', 'dashboard.html']) { const h = fs.readFileSync(path.join(OUT, f), 'utf8'); assert.ok(!/Sitio\s+(Baliwet|Cuartel|Pasbul|San Isidro|Santa Fe Proper|Loob|Balinting)|Purok 6|Purok 7/.test(h), f); }
+    for (const f of ['js/firebase.js', 'js/dashboard.js', 'js/resident-register.js', 'js/qr-display.js']) assert.ok(!/Sitio\s+(Baliwet|Cuartel|Pasbul|San Isidro|Santa Fe Proper|Loob|Balinting)|Purok 6/.test(fs.readFileSync(path.join(OUT, f), 'utf8')), f);
+    const reg = new JSDOM(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')).window.document;
+    assert.deepStrictEqual([...reg.querySelectorAll('#rPurokSelect option')].map((o) => o.value), ['', 'Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5']);
+    const dash = new JSDOM(fs.readFileSync(path.join(OUT, 'dashboard.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')).window.document;
+    for (const w of ['evtTargetPuroksWrap', 'evtEditTargetPuroksWrap']) assert.deepStrictEqual([...dash.querySelectorAll('#' + w + ' input')].map((i) => i.value), ['all', 'Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'], w);
+  });
+  await t('purok counts follow changes: staff changes a household\'s purok, a new resident registers, one is deleted', async () => {
+    const seed = baseSeed(resMap([mkRes(1, { purok: 'Purok 1', qrToken: 'a'.repeat(32) }), mkRes(2, { purok: 'Purok 1' })])); seed.portal = { ['a'.repeat(32)]: { name: 'Resident 1', purok: 'Purok 1' } };
+    const p = await adminPage(seed); await wait(300);
+    const countOf = (page, name) => { const tr = [...page.d.querySelectorAll('#purokTbody tr')].find((x) => x.children[0].textContent.trim() === name); return tr ? tr.children[1].textContent.trim() : null; };
+    assert.strictEqual(countOf(p, 'Purok 1'), '2'); p.d.querySelector('.nl[data-section="residents"]').click();
+    p.d.querySelector('[data-act="purok"][data-id="' + RID(1) + '"]').click(); assert.ok(p.d.getElementById('purokModal').classList.contains('open'));
+    assert.deepStrictEqual([...p.d.querySelectorAll('#purokSelect option')].map((o) => o.value), Array.from(p.w.PUROK_OPTIONS));
+    p.d.getElementById('purokSelect').value = 'Purok 4'; p.d.getElementById('purokSave').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/purok'), 'Purok 4'); assert.strictEqual(p.fb.getAt('portal/' + 'a'.repeat(32) + '/purok'), 'Purok 4');
+    let q = await adminPage(p.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 1'), '1'); assert.strictEqual(countOf(q, 'Purok 4'), '1');
+    await q.w.registerResident({ name: 'Newcomer', address: 'New St', contact: '09111111111', purok: 'Purok 4', familySize: 3, vulnerabilityStatus: 'none', idType: 'PhilSys ID' });
+    q = await adminPage(q.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 4'), '2'); assert.strictEqual(q.d.getElementById('purokTotal').textContent, '3');
+    await q.w.deleteResident(RID(2)); q = await adminPage(q.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 1'), '0'); assert.strictEqual(q.d.getElementById('purokTotal').textContent, '2');
+  });
+  await t('staff (non-admin) can see the population but cannot change a purok', async () => {
+    const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: baseSeed(resMap([mkRes(1)])), signedIn: { uid: 'uid_staff' } }); await wait(300);
+    assert.strictEqual(p.d.getElementById('purokTotal').textContent, '1'); p.d.querySelector('.nl[data-section="residents"]'); assert.strictEqual(p.d.querySelector('[data-act="purok"]'), null);
+  });
+  await t('admin dashboard load migrates existing households to phone recovery (staff load does not); resident can then recover by phone', async () => {
+    const tok = 'a'.repeat(32), seed = baseSeed(resMap([mkRes(1, { name: 'Juan Dela Cruz', contact: '09123456789', qrToken: tok, lookupKey: 'e'.repeat(64) })])); seed.portal = { [tok]: { name: 'Juan Dela Cruz' } }; seed.lookup = { ['e'.repeat(64)]: tok };
+    const st = await openPage('dashboard.html', ['js/dashboard.js'], { seed: JSON.parse(JSON.stringify(seed)), signedIn: { uid: 'uid_staff' } }); await wait(300);
+    assert.strictEqual(Object.keys(st.fb.getAt('lookup')).length, 1, 'staff load changes nothing');
+    const p = await adminPage(seed); await wait(500);
+    const lk = Object.keys(p.fb.getAt('lookup')); assert.strictEqual(lk.length, 1); assert.notStrictEqual(lk[0], 'e'.repeat(64)); assert.strictEqual(p.fb.getAt('lookup/' + lk[0]), tok);
+    const f = await p.w.findPortalByPhone('juan dela cruz', '0912 345 6789'); assert.strictEqual(f && f.token, tok);
+  });
+  await t('staff "Reissue QR": no recovery code is shown; the message explains name + mobile recovery', async () => {
+    const tok = 'a'.repeat(32), seed = baseSeed(resMap([mkRes(1, { qrToken: tok })])); seed.portal = { [tok]: { name: 'Resident 1' } };
+    const p = await adminPage(seed); await wait(300); p.d.querySelector('.nl[data-section="residents"]').click();
+    p.d.querySelector('[data-act="portal"][data-id="' + RID(1) + '"]').click(); await wait(500);
+    const m = p.d.getElementById('portalModal'); assert.ok(m.classList.contains('open')); assert.ok(/mobile number/.test(p.d.getElementById('portalModalMsg').textContent));
+    assert.ok(!p.d.getElementById('portalModalCode') && !p.d.getElementById('portalCopyBtn') && !/recovery/i.test(m.textContent), 'no recovery code UI');
+    const newTok = p.fb.getAt('residents/' + RID(1) + '/qrToken'); assert.notStrictEqual(newTok, tok); assert.strictEqual(p.fb.getAt('portal/' + tok), null);
+  });
+  await t('no recovery-code wording remains anywhere in the user-facing pages', async () => {
+    for (const f of ['index.html', 'resident-register.html', 'qr-display.html', 'dashboard.html']) assert.ok(!/recovery code/i.test(fs.readFileSync(path.join(OUT, f), 'utf8')), f);
+  });
+
+
+  // ───────────────────────── AI Insights ─────────────────────────
+  const { createAiCore } = require('../functions/ai-core');
+  const AI_SCRIPTS = ['js/report-stats.js', 'js/report-pdf.js', 'js/dashboard.js', 'js/ai-insights.js'];
+  const aiSeed = () => {
+    const seed = baseSeed(resMap([mkRes(1, { name: 'ZZNAME One', purok: 'Purok 1', familySize: 4, eligible: true, idVerified: true, vulnerabilityStatus: 'senior' }), mkRes(2, { name: 'ZZNAME Two', purok: 'Purok 2', familySize: 2, eligible: true }), mkRes(3, { name: 'ZZNAME Three', purok: 'Purok 2', familySize: 3 }), mkRes(4, { name: 'ZZNAME Four', purok: 'Purok 3', familySize: 1, eligible: true, vulnerabilityStatus: 'pwd' })]));
+    seed.inventory = { inv_a: { id: 'inv_a', name: 'Rice', category: 'food', totalQty: 100, remainingQty: 10, unit: 'pack', expirationDate: dayOff(-3) }, inv_b: { id: 'inv_b', name: 'Milk', category: 'food', totalQty: 50, remainingQty: 40, unit: 'pack', expirationDate: dayOff(9) }, inv_c: { id: 'inv_c', name: 'Water', category: 'food', totalQty: 60, remainingQty: 60, unit: 'bottle', expirationDate: dayOff(300) } };
+    seed.events = { evt_1: { id: 'evt_1', title: 'Relief Day', category: 'distribution', status: 'completed', eventDate: dayOff(-4), targetGroup: 'all', targetPurok: 'all', items: { inv_a: { name: 'Rice', unit: 'pack', qty: 1 } } } };
+    seed.claims = { evt_1: { [RID(1)]: { residentId: RID(1), name: 'ZZNAME One', at: Date.now() - 3 * 86400000 }, [RID(2)]: { residentId: RID(2), name: 'ZZNAME Two', at: Date.now() - 3 * 86400000 } } };
+    seed.scanLogs = { s1: { result: 'success' }, s2: { result: 'success' }, s3: { result: 'duplicate' } }; seed.stockMovements = { m1: { type: 'out', itemName: 'Rice', qty: 90 } };
+    return seed;
+  };
+  const insightsPage = async (seed, o) => { o = o || {}; const p = await openPage('dashboard.html', AI_SCRIPTS, { seed: seed, signedIn: { uid: o.uid || 'uid_admin' } });
+    for (let i = 0; i < 60 && Object.keys(seed.residents || {}).length && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
+    if (o.model) { const calls = []; const core = createAiCore({ db: p.fb.firebase.database(), config: { apiKey: 'K', model: 'test-model', hourlyLimit: o.limit || 10 }, fetch: async (u, init) => { calls.push(init); if (o.model === 'fail') return { ok: false, status: 500, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: JSON.stringify(o.model) }] }) }; } });
+      p.w.firebase.functions = () => ({ httpsCallable: () => async (data) => { try { return { data: await core.generateAiReport({ auth: { uid: o.uid || 'uid_admin' } }, JSON.parse(JSON.stringify(data))) }; } catch (e) { const er = new Error(e.message); er.code = 'functions/' + e.code; throw er; } } }); p.calls = calls; }
+    return p; };
+  const reportText = (p) => p.d.getElementById('aiReportView').textContent;
+
+  await t('AI Insights is an admin feature: shown to admins, hidden from plain staff', async () => {
+    const a = await insightsPage(aiSeed()); assert.notStrictEqual(a.d.querySelector('.nl[data-section="insights"]').style.display, 'none');
+    const st = await insightsPage(aiSeed(), { uid: 'uid_staff' }); assert.strictEqual(st.d.querySelector('.nl[data-section="insights"]').style.display, 'none');
+  });
+  await t('AI Insights page: live snapshot of real data (households, inventory, claims, per-purok bars, automatic checks)', async () => {
+    const p = await insightsPage(aiSeed()); p.d.querySelector('.nl[data-section="insights"]').click(); await wait(300);
+    const cards = [...p.d.querySelectorAll('#aiSnapshot .ai-card')].map((c) => c.textContent); assert.strictEqual(cards.length, 4);
+    assert.ok(/4Registered households/.test(cards[0]) && /10 members/.test(cards[0])); assert.ok(/3Items in inventory/.test(cards[1]) && /1 expired · 1 expiring soon/.test(cards[1])); assert.ok(/2Claims recorded/.test(cards[2]));
+    const bars = [...p.d.querySelectorAll('#aiPurokBars .rp-bar')].map((b) => b.textContent); assert.strictEqual(bars.length, 5); assert.ok(/Purok 1/.test(bars[0]) && /1 household$/.test(bars[0])); assert.ok(/Purok 2.*2 households/.test(bars[1]) && /Purok 5.*0 households/.test(bars[4]));
+    const checks = p.d.getElementById('aiChecks').textContent; assert.ok(/past their expiration date/.test(checks) && /Rice/.test(checks)); assert.ok(/not connected/.test(p.d.getElementById('aiGateway').textContent)); assert.deepStrictEqual(p.errors, []);
+  });
+  await t('Generate AI Report (AI service not connected): verified statistics + automatic checks, date/time, honest AI notice, no personal data, audit entry', async () => {
+    const p = await insightsPage(aiSeed()); p.d.querySelector('.nl[data-section="insights"]').click(); await wait(200);
+    assert.strictEqual(p.d.getElementById('aiGenBtn').textContent, 'Generate AI Report'); assert.deepStrictEqual([...p.d.querySelectorAll('#aiType option')].map((o) => o.value), ['beneficiary', 'inventory', 'distribution', 'purok', 'overall']);
+    assert.ok(p.d.getElementById('aiReportWrap').hidden);
+    await p.w.AiInsights.generate('overall'); const txt = reportText(p);
+    assert.ok(!p.d.getElementById('aiReportWrap').hidden); assert.ok(/Overall System Performance Report/.test(txt)); assert.ok(/Generated: .*\d{4}.*Philippine time/.test(txt), 'report date and time');
+    assert.deepStrictEqual([...p.d.querySelectorAll('#aiReportView .rp-h')].map((h) => h.textContent), ['1. Database statistics (verified)', '2. Automatic checks (rule-based, not AI)', '3. AI observations and recommendations']);
+    assert.ok(/Registered households\s*4/.test(txt) && /Total household members \(declared family size\)\s*10/.test(txt) && /Awaiting approval\s*1/.test(txt));
+    assert.ok(/Purok 1.*Purok 2.*Purok 3.*Purok 4.*Purok 5/s.test(txt) && !/Purok 6|Sitio/.test(txt)); assert.ok(/Expired items/.test(txt) && /Rice/.test(txt) && /Items expiring soon/.test(txt) && /Milk/.test(txt));
+    assert.ok(/Claims per day/.test(txt) && /Trend: Fewer than 5 claims/.test(txt), 'a trend is not invented from too little data'); assert.ok(/AI analysis is not available because the AI service is not connected/.test(txt));
+    assert.ok(!/ZZNAME|09\d{9}|St, Sta\. Fe/.test(txt), 'no personal information in the report');
+    await wait(150); assert.ok(Object.values(p.fb.getAt('auditTrail') || {}).some((a) => a.action === 'GENERATE_REPORT' && a.entityId === 'overall' && a.entityType === 'report'), 'report generation is recorded in the activity log'); assert.ok(/Report generated/.test(p.d.getElementById('aiStatus').textContent)); assert.deepStrictEqual(p.errors, []);
+  });
+  await t('all five report types generate and show only their own statistics', async () => {
+    const p = await insightsPage(aiSeed()); const heads = {};
+    for (const [type, title, has, hasnt] of [['beneficiary', 'Beneficiary Summary Report', /Registered households/, /Stock overview/], ['inventory', 'Inventory Status Report', /Stock overview/, /Registered households/], ['distribution', 'Relief Distribution Report', /Distribution overview/, /Stock overview/], ['purok', 'Purok Distribution Report', /Households per purok/, /Distribution overview/], ['overall', 'Overall System Performance Report', /Stock overview[\s\S]*Distribution overview|Registered households/, /zzzz/]]) {
+      await p.w.AiInsights.generate(type); const txt = reportText(p); assert.ok(txt.includes(title), type); assert.ok(has.test(txt), type + ' content'); assert.ok(!hasnt.test(txt), type + ' excludes other sections');
+    }
+  });
+  await t('with the AI service connected: AI observations appear, clearly labelled and separate; unverifiable statements are removed and counted; the database is not changed', async () => {
+    const model = { observations: [{ text: '4 households are registered.', basis: ['beneficiaries.households'] }, { text: '9,999 households were reached.' }], trends: [], warnings: [{ text: '1 item(s) are past their expiration date.' }], recommendations: [{ text: 'Remove expired items before the next distribution.' }], areasNeedingAssistance: [{ text: 'Purok 4 and Purok 5 have no registered households.' }], insufficientData: [{ text: 'Trend analysis needs more claims.' }] };
+    const seed = aiSeed(), p = await insightsPage(seed, { model: model }); const before = JSON.stringify(Object.assign({}, p.fb.getData(), { aiRateLimits: undefined, auditTrail: undefined }));
+    await p.w.AiInsights.generate('overall'); const txt = reportText(p), ai = p.d.querySelector('#aiReportView .rp-ai').textContent;
+    assert.ok(/AI-generated \(test-model\)/.test(ai) && /suggestions for barangay officials/.test(ai)); assert.ok(/4 households are registered\./.test(ai) && /Remove expired items/.test(ai) && /Purok 4 and Purok 5/.test(ai) && /Trend analysis needs more claims/.test(ai));
+    assert.ok(!/9,999/.test(txt), 'invented figure never reaches the report'); assert.ok(/1 AI statement\(s\) were removed/.test(ai));
+    assert.ok(!/9,999|AI statement/.test(p.d.querySelector('#aiReportView .rp-sec').textContent), 'statistics section is unaffected'); assert.ok(/Data source: Read directly from the database by the server; AI narrative: yes/.test(txt));
+    assert.strictEqual(p.calls.length, 1); assert.ok(!/ZZNAME|09\d{9}/.test(p.calls[0].body), 'the model never receives personal data'); assert.ok(/gateway|connected/i.test(p.d.getElementById('aiGateway').textContent) && !/not connected/.test(p.d.getElementById('aiGateway').textContent));
+    assert.strictEqual(JSON.stringify(Object.assign({}, p.fb.getData(), { aiRateLimits: undefined, auditTrail: undefined })), before, 'generating a report changes no records');
+  });
+  await t('AI failures never block the report: statistics are shown and the AI section explains why (provider error, rate limit)', async () => {
+    const p = await insightsPage(aiSeed(), { model: 'fail' }); await p.w.AiInsights.generate('inventory'); let txt = reportText(p);
+    assert.ok(/Stock overview/.test(txt) && /AI analysis is unavailable: The AI service returned an error \(500\)/.test(txt)); assert.ok(/Data source: Read directly from the database by the server; AI narrative: no/.test(txt));
+    const q = await insightsPage(aiSeed(), { model: { observations: [] }, limit: 1 }); await q.w.AiInsights.generate('purok'); await q.w.AiInsights.generate('purok'); txt = reportText(q);
+    assert.ok(/Households per purok/.test(txt) && /AI analysis is unavailable: Too many AI reports/.test(txt) && /Read from the database by this device/.test(txt));
+  });
+  await t('INSUFFICIENT DATA is stated plainly; no figures or AI text are invented for an empty system', async () => {
+    const p = await insightsPage(baseSeed({}, { inventory: {}, events: {}, claims: {}, scanLogs: {}, stockMovements: {} }), { model: { observations: [{ text: '500 households' }] } }); await p.w.AiInsights.generate('overall'); const txt = reportText(p);
+    assert.strictEqual(p.calls.length, 0, 'the model is not called'); assert.ok(/Insufficient data: No households are registered yet\./.test(txt) && /Insufficient data: No inventory items are recorded\./.test(txt) && /No distribution events or claims/.test(txt));
+    assert.ok(/AI analysis was skipped\. Insufficient data/.test(txt)); assert.ok(!/500/.test(txt)); assert.ok(!/\b[1-9]\d* households\b/.test(txt));
+  });
+  await t('PDF: the on-screen report model becomes a valid PDF containing the same content, with no personal data; print mode shows only the report', async () => {
+    const p = await insightsPage(aiSeed(), { model: { observations: [{ text: '4 households are registered.' }], recommendations: [{ text: 'Remove expired items.' }] } });
+    await p.w.AiInsights.generate('overall'); const pdf = p.w.ReportPDF.build(p.w.AiInsights.buildModel(p.w.AiInsights.state.report), { logo: new Uint8Array(fs.readFileSync(path.join(OUT, 'barangay-logo.jpeg'))) });
+    const raw = Buffer.from(pdf).toString('latin1'), str = raw; assert.ok(str.startsWith('%PDF-1.4') && str.trimEnd().endsWith('%%EOF'));
+    const x = /startxref\n(\d+)\n/.exec(str), off = parseInt(x[1], 10); assert.ok(str.slice(off, off + 4) === 'xref', 'startxref points at the xref table');
+    const count = parseInt(/xref\n0 (\d+)\n/.exec(str)[1], 10), entries = str.slice(off).split('\n').slice(3, 3 + count - 1);
+    entries.forEach((e, i) => { const o = parseInt(e.slice(0, 10), 10); assert.ok(new RegExp('^' + (i + 1) + ' 0 obj').test(str.slice(o, o + 12)), 'object ' + (i + 1) + ' is at its xref offset'); });
+    ['Overall System Performance Report', 'Database statistics (verified)', 'Automatic checks', 'AI observations and recommendations', 'Registered households', 'Remove expired items', 'Page 1 of'].forEach((w) => assert.ok(raw.replace(/\\([()])/g, '$1').includes(w), w));
+    assert.ok(!/ZZNAME|09\d{9}/.test(str)); assert.ok(str.includes('/Subtype /Image') && str.includes('/DCTDecode'), 'barangay logo embedded');
+    const css = fs.readFileSync(path.join(OUT, 'css/style.css'), 'utf8'); assert.ok(/@media print\{[\s\S]*body \*\{visibility:hidden\}[\s\S]*#aiReportView[\s\S]*visibility:visible/.test(css));
+  });
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

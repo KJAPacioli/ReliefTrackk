@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>ReliefTrack — Resident Dashboard</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    .portal-section-head {
+      font-size: .65rem;
+      font-weight: 800;
+      letter-spacing: 1.5px;
+      color: var(--g5);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .portal-section-badge {
+      font-size: .6rem;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(110, 194, 71, .18);
+      color: var(--g6);
+    }
+
+    .portal-card {
+      background: rgba(40, 80, 20, .45);
+      border: 1px solid rgba(110, 194, 71, .22);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+      text-align: left;
+    }
+
+    /* ── Stepper Pipeline ── */
+    .stepper-track {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      position: relative;
+      margin: 14px 0 16px;
+    }
+
+    .stepper-track::before {
+      content: '';
+      position: absolute;
+      top: 13px;
+      left: 18px;
+      right: 18px;
+      height: 3px;
+      background: rgba(255, 255, 255, .12);
+      z-index: 0;
+    }
+
+    .stepper-step {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      width: 25%;
+    }
+
+    .stepper-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #0d2208;
+      border: 2px solid rgba(255, 255, 255, .2);
+      color: rgba(255, 255, 255, .5);
+      font-size: .72rem;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 6px;
+      transition: all .25s ease;
+    }
+
+    .stepper-step.completed .stepper-dot {
+      background: #27ae60;
+      border-color: #58d68d;
+      color: #fff;
+      box-shadow: 0 0 10px rgba(46, 204, 113, .4);
+    }
+
+    .stepper-step.active .stepper-dot {
+      background: #f39c12;
+      border-color: #f7dc6f;
+      color: #7a4a00;
+      box-shadow: 0 0 12px rgba(243, 156, 18, .5);
+    }
+
+    .stepper-step.revoked .stepper-dot {
+      background: #c0392b;
+      border-color: #e74c3c;
+      color: #fff;
+    }
+
+    .stepper-title {
+      font-size: .66rem;
+      font-weight: 800;
+      color: var(--text-pale);
+      line-height: 1.25;
+    }
+
+    .stepper-sub {
+      font-size: .56rem;
+      color: rgba(255, 255, 255, .45);
+      margin-top: 2px;
+      font-weight: 600;
+    }
+
+    .stepper-step.completed .stepper-title,
+    .stepper-step.active .stepper-title {
+      color: #fff;
+    }
+
+    /* ── Action Required Callout ── */
+    .action-callout {
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      border: 1.5px solid rgba(110, 194, 71, .3);
+      background: rgba(18, 42, 10, .6);
+    }
+
+    .action-callout.action-warn {
+      border-color: rgba(240, 192, 64, .6);
+      background: rgba(60, 45, 10, .55);
+    }
+
+    .action-callout.action-success {
+      border-color: rgba(46, 204, 113, .5);
+      background: rgba(10, 50, 20, .55);
+    }
+
+    .action-callout.action-danger {
+      border-color: rgba(231, 76, 60, .5);
+      background: rgba(60, 15, 15, .55);
+    }
+
+    .action-callout-title {
+      font-size: .68rem;
+      font-weight: 900;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .action-callout-text {
+      font-size: .78rem;
+      line-height: 1.5;
+      color: #f0fdf0;
+      font-weight: 600;
+    }
+
+    /* ── Event Item ── */
+    .portal-event-card {
+      background: rgba(12, 28, 6, .6);
+      border: 1px solid rgba(110, 194, 71, .25);
+      border-radius: 12px;
+      padding: 13px 15px;
+      margin-bottom: 10px;
+    }
+
+    .portal-event-card:last-child {
+      margin-bottom: 0;
+    }
+
+    .portal-event-card.ev-ongoing {
+      border-left: 4px solid #27ae60;
+    }
+
+    .portal-event-card.ev-upcoming {
+      border-left: 4px solid #2980b9;
+    }
+
+    .portal-event-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+
+    .portal-event-title {
+      font-size: .88rem;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    .portal-event-meta {
+      font-size: .72rem;
+      color: var(--text-pale);
+      line-height: 1.5;
+      margin-bottom: 8px;
+    }
+
+    .portal-event-pack {
+      background: rgba(0, 0, 0, .3);
+      border-radius: 8px;
+      padding: 8px 11px;
+    }
+
+    .portal-pack-label {
+      font-size: .6rem;
+      font-weight: 800;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--g5);
+      margin-bottom: 5px;
+    }
+
+    .portal-pack-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .portal-pack-pill {
+      background: rgba(110, 194, 71, .16);
+      border: 1px solid rgba(110, 194, 71, .3);
+      color: #eefbee;
+      font-size: .7rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 6px;
+    }
+
+    .event-tag-ongoing {
+      color: #16a34a;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+
+    .event-tag-upcoming {
+      color: #16a34a;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+
+    .event-tag-eligible {
+      color: #4ade80;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      font-size: 0.68rem;
+      font-weight: 800;
+      background: rgba(34, 197, 94, .18);
+      border: 1px solid rgba(34, 197, 94, .35);
+      border-radius: 4px;
+      padding: 2px 7px;
+    }
+
+    .event-tag-not-targeted {
+      color: #fbbf24;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      font-size: 0.68rem;
+      font-weight: 800;
+      background: rgba(245, 158, 11, .15);
+      border: 1px solid rgba(245, 158, 11, .3);
+      border-radius: 4px;
+      padding: 2px 7px;
+    }
+
+    .portal-target-note {
+      font-size: 0.72rem;
+      line-height: 1.45;
+      border-radius: 8px;
+      padding: 7px 10px;
+      margin-top: 8px;
+    }
+
+    /* ── Claim History ── */
+    .portal-claim-card {
+      background: rgba(12, 28, 6, .6);
+      border: 1px solid rgba(110, 194, 71, .25);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 9px;
+    }
+
+    .portal-claim-card:last-child {
+      margin-bottom: 0;
+    }
+
+    .portal-claim-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 3px;
+    }
+
+    .portal-claim-title {
+      font-size: .82rem;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    .portal-claim-time {
+      font-size: .68rem;
+      color: var(--text-pale);
+      margin-bottom: 6px;
+    }
+
+    .portal-claim-items {
+      font-size: .74rem;
+      color: #c9eab5;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+
+    .portal-empty-txt {
+      font-size: .75rem;
+      color: var(--text-pale);
+      font-style: italic;
+      padding: 6px 0;
+      line-height: 1.5;
+    }
+
+    /* ── Printable QR Pass ── */
+    @media print {
+      body { background: #fff !important; margin: 0; padding: 0; }
+      body * { visibility: hidden; }
+      #printablePass, #printablePass * { visibility: visible; }
+      #printablePass {
+        display: block !important;
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        margin: 0 auto;
+        padding: 0;
+        color: #111;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .print-card {
+        max-width: 660px;
+        margin: 0 auto;
+        border: 2px solid #2d5a27;
+        border-radius: 12px;
+        padding: 24px 28px;
+        background: #fff;
+        box-sizing: border-box;
+      }
+      .print-header {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        border-bottom: 2px solid #2d5a27;
+        padding-bottom: 12px;
+        margin-bottom: 18px;
+      }
+      .print-logo {
+        width: 70px;
+        height: 70px;
+        object-fit: cover;
+        border-radius: 50%;
+      }
+      .print-header-text {
+        flex: 1;
+        text-align: center;
+      }
+      .print-republic {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: #555;
+      }
+      .print-brgy {
+        font-size: 20px;
+        font-weight: 900;
+        color: #1a4d1a;
+        letter-spacing: 1px;
+        margin: 2px 0;
+      }
+      .print-muni {
+        font-size: 12px;
+        font-weight: 600;
+        color: #444;
+      }
+      .print-title {
+        font-size: 12px;
+        font-weight: 800;
+        color: #fff !important;
+        background: #2d5a27 !important;
+        display: inline-block;
+        padding: 4px 14px;
+        border-radius: 20px;
+        margin-top: 6px;
+        letter-spacing: 0.5px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .print-body {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        margin-bottom: 16px;
+      }
+      .print-qr-section {
+        width: 200px;
+        text-align: center;
+        background: #f8faf6;
+        border: 1px solid #d0e2cb;
+        border-radius: 10px;
+        padding: 12px 10px;
+        box-sizing: border-box;
+      }
+      .print-qr-token {
+        font-family: monospace;
+        font-size: 11px;
+        font-weight: 700;
+        color: #2d5a27;
+        margin-top: 8px;
+      }
+      .print-qr-sub {
+        font-size: 10px;
+        color: #666;
+        margin-top: 4px;
+      }
+      .print-info-section {
+        flex: 1;
+        border: 1px solid #d0e2cb;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .print-info-header {
+        background: #eef6ec !important;
+        border-bottom: 1px solid #d0e2cb;
+        padding: 8px 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 800;
+        color: #1a4d1a;
+        letter-spacing: 0.5px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .print-badge {
+        background: #2d5a27 !important;
+        color: #fff !important;
+        font-size: 9px;
+        font-weight: 700;
+        padding: 2px 6px;
+        border-radius: 4px;
+        letter-spacing: 0.5px;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .print-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .print-table tr:not(:last-child) {
+        border-bottom: 1px solid #eef2ec;
+      }
+      .print-lbl {
+        padding: 7px 12px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #555;
+        text-transform: uppercase;
+        width: 85px;
+        background: #fbfdfa;
+      }
+      .print-val {
+        padding: 7px 12px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #111;
+      }
+      .print-footer {
+        border-top: 1px solid #d0e2cb;
+        padding-top: 10px;
+        text-align: center;
+      }
+      .print-note {
+        font-size: 10px;
+        color: #555;
+        margin: 0 0 4px 0;
+        line-height: 1.4;
+      }
+      .print-meta {
+        font-size: 9px;
+        color: #888;
+        font-style: italic;
+      }
+    }
+  </style>
+</head>
+
+<body class="rd">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.5.3 4 2.4 4 5"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></symbol>
+<symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M4 12h16"/></symbol>
+<symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></symbol>
+<symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 001 1h2l7 4V6L6 10H4a1 1 0 00-1 1z"/><path d="M16.5 9a4 4 0 010 6"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16"/><path d="M8 16v-5M12 16V8M16 16v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 00-1 1v14a1 1 0 001 1h4M16 8l4 4-4 4M20 12H9"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5L15.5 10"/></symbol>
+<symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z"/></symbol>
+</defs></svg>
+
+<aside class="side" id="rdSide">
+  <a class="nav-brand" href="index.html" title="ReliefTrack home"><img src="barangay-logo.jpeg" alt="Barangay Sta. Fe Seal" class="nav-logo"/><div class="nlo"><span class="nlr">Relief</span><span class="nlt">Track</span></div></a>
+  <nav class="side-nav" aria-label="Resident">
+    <button type="button" class="side-link active" data-view="overview"><svg class="ic"><use href="#i-home"/></svg><span>Dashboard</span></button>
+    <button type="button" class="side-link" data-view="profile"><svg class="ic"><use href="#i-user"/></svg><span>My Profile</span></button>
+    <button type="button" class="side-link" data-view="qr"><svg class="ic"><use href="#i-qr"/></svg><span>My QR Code</span></button>
+    <button type="button" class="side-link" data-view="claims"><svg class="ic"><use href="#i-box"/></svg><span>Claim History</span></button>
+    <button type="button" class="side-link" data-view="announcements"><svg class="ic"><use href="#i-megaphone"/></svg><span>Announcements</span></button>
+    <button type="button" class="side-link" data-view="eligibility"><svg class="ic"><use href="#i-check"/></svg><span>Eligibility</span></button>
+    <a class="side-link" href="index.html#faq"><svg class="ic"><use href="#i-help"/></svg><span>FAQs</span></a>
+  </nav>
+  <button type="button" class="side-out" id="rdLogout"><svg class="ic"><use href="#i-logout"/></svg><span>Logout</span></button>
+  <button type="button" class="hb" id="rdBurger" aria-label="Menu"><svg class="ic ic-lg"><use href="#i-menu"/></svg></button>
+</aside>
+<div class="mm" id="rdMenu">
+  <a class="mm-link" data-view="overview"><svg class="ic"><use href="#i-home"/></svg>Dashboard</a>
+  <a class="mm-link" data-view="profile"><svg class="ic"><use href="#i-user"/></svg>My Profile</a>
+  <a class="mm-link" data-view="qr"><svg class="ic"><use href="#i-qr"/></svg>My QR Code</a>
+  <a class="mm-link" data-view="claims"><svg class="ic"><use href="#i-box"/></svg>Claim History</a>
+  <a class="mm-link" data-view="announcements"><svg class="ic"><use href="#i-megaphone"/></svg>Announcements</a>
+  <a class="mm-link" data-view="eligibility"><svg class="ic"><use href="#i-check"/></svg>Eligibility</a>
+  <a class="mm-link" href="index.html#faq"><svg class="ic"><use href="#i-help"/></svg>FAQs</a>
+  <a class="mm-link" id="rdLogoutM" style="color:#ff9090;"><svg class="ic"><use href="#i-logout"/></svg>Logout</a>
+</div>
+
+<main class="rd-main">
+  <header class="app-top">
+    <div>
+      <h1 class="rd-welcome" id="rdWelcome">Welcome!</h1>
+      <p class="rd-welcome-sub">Here&rsquo;s your relief information &middot; Barangay Sta. Fe, San Marcelino, Zambales</p>
+    </div>
+    <div class="app-top-l">
+      <a class="bl2" id="backBtn" style="margin:0;cursor:pointer;">&larr; Find another QR</a>
+      <div class="app-user"><span class="avatar" id="rdAvatar">R</span><div><b id="rdUserName">Resident</b><small>Registered Resident</small></div></div>
+    </div>
+  </header>
+
+  <!-- Overview summary (shown on Dashboard view only) -->
+  <div data-views="overview" id="rdSummary">
+    <div class="rd-qrhero">
+      <div class="ic-big"><svg class="ic"><use href="#i-qr"/></svg></div>
+      <div><b>Your QR Code</b><p>Show this QR code during relief distribution.</p></div>
+      <button type="button" class="btn btn-green btn-sm" data-goto="qr">View QR</button>
+    </div>
+    <div class="rd-stats">
+      <div class="kpi g"><div class="kc"><svg class="ic ic-lg"><use href="#i-users"/></svg></div><div><div class="kn" id="rdKFamily">—</div><div class="kl">Household Members</div></div></div>
+      <div class="kpi b"><div class="kc"><svg class="ic ic-lg"><use href="#i-box"/></svg></div><div><div class="kn" id="rdKClaims">0</div><div class="kl">Claims Made</div></div></div>
+      <div class="kpi o"><div class="kc"><svg class="ic ic-lg"><use href="#i-check"/></svg></div><div><div class="kn" id="rdKElig" style="font-size:1.05rem;">—</div><div class="kl">Eligibility</div></div></div>
+      <div class="kpi p"><div class="kc"><svg class="ic ic-lg"><use href="#i-megaphone"/></svg></div><div><div class="kn" id="rdKAnn" style="font-size:1.05rem;">—</div><div class="kl">Latest Announcement</div></div></div>
+    </div>
+  </div>
+
+      <div class="portal-grid">
+        <!-- ══ LEFT COLUMN: QR Pass, Tracker & Household Profile ══ -->
+        <div class="portal-col-left">
+          <!-- QR Pass Card -->
+          <div class="portal-card" id="qrCard" data-views="qr" style="text-align:center;">
+            <div class="portal-section-head" style="justify-content:center;margin-bottom:12px;">
+              <span>Opisyal na QR Pass ng Sambahayan</span>
+            </div>
+            <div class="qf">
+              <div id="qrc"></div>
+            </div>
+
+            <!-- Quick Actions -->
+            <div class="qbr" style="margin-bottom:10px;">
+              <button class="bdl" id="dlBtn" type="button">Download QR Pass</button>
+              <button class="bhm" id="printBtn" type="button" style="background:#2d5a27;border-color:#2d5a27;color:#fff;">Print QR Pass</button>
+            </div>
+
+          </div>
+
+          <!-- ══ QUESTION 1: Status Tracker & Next Action ══ -->
+          <div class="portal-card" id="trackerCard" data-views="overview eligibility">
+            <div class="portal-section-head">
+              <span>Katayuan ng Ayuda / Status Tracker</span>
+              <span class="portal-section-badge" id="stepCurrentBadge">Hakbang 1 ng 4</span>
+            </div>
+
+            <!-- 4-step pipeline -->
+            <div class="stepper-track" id="stepperTrack">
+              <div class="stepper-step completed" id="step1">
+                <div class="stepper-dot">1</div>
+                <div class="stepper-title">Rehistrado</div>
+                <div class="stepper-sub">Registered</div>
+              </div>
+              <div class="stepper-step" id="step2">
+                <div class="stepper-dot">2</div>
+                <div class="stepper-title">ID Check</div>
+                <div class="stepper-sub">Beripikasyon</div>
+              </div>
+              <div class="stepper-step" id="step3">
+                <div class="stepper-dot">3</div>
+                <div class="stepper-title">Aprubado</div>
+                <div class="stepper-sub">Approval</div>
+              </div>
+              <div class="stepper-step" id="step4">
+                <div class="stepper-dot">4</div>
+                <div class="stepper-title">Ayuda</div>
+                <div class="stepper-sub">Claim</div>
+              </div>
+            </div>
+
+            <!-- Callout: Dapat Gawin Ngayon -->
+            <div class="action-callout" id="nextActionCallout">
+              <div class="action-callout-title" id="nextActionTitle">Dapat Gawin / Next Step</div>
+              <div class="action-callout-text" id="nextActionText">Sinusuri ang inyong katayuan...</div>
+            </div>
+
+            <!-- Preserved ID Status Box (for existing logic & tests) -->
+            <div id="idStatusBox"
+              style="margin-top:12px;padding:10px 12px;border-radius:10px;">
+              <div
+                style="font-size:.62rem;font-weight:800;letter-spacing:1.5px;color:var(--g5);text-transform:uppercase;margin-bottom:5px;">
+                ID Verification</div>
+              <div style="font-size:.82rem;font-weight:700;color:var(--white);">Checking...</div>
+            </div>
+
+            <!-- Mobile / Online ID Photo Upload Section -->
+            <div id="idUploadSection"
+              style="display:none;margin-top:10px;padding:12px 14px;border-radius:10px;background:rgba(12,28,6,.6);border:1.5px dashed rgba(110,194,71,.35);">
+              <div
+                style="font-size:.65rem;font-weight:800;letter-spacing:1px;color:var(--g5);text-transform:uppercase;margin-bottom:4px;">
+                Mag-upload ng Litrato ng ID (Cellphone o Computer)
+              </div>
+              <div style="font-size:.72rem;color:var(--text-pale);line-height:1.45;margin-bottom:10px;">
+                Kuhanan ng malinaw na litrato ang inyong ID gamit ang cellphone camera upang masuri at ma-verify ng Barangay
+                Admin nang hindi na kailangang pumunta agad sa Barangay Hall.
+              </div>
+              <div id="idUploadFeedback" style="display:none;margin-bottom:8px;font-size:.74rem;font-weight:700;"></div>
+              <div id="idUploadPreviewWrap" style="display:none;text-align:center;margin-bottom:10px;">
+                <img id="idUploadPreview" src="" alt="ID Preview"
+                  style="max-height:150px;max-width:100%;border-radius:6px;border:1px solid rgba(110,194,71,.4);" />
+                <div id="idUploadSizeTxt" style="font-size:.62rem;color:var(--text-pale);margin-top:3px;"></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <label class="bdl"
+                  style="flex:1;min-width:140px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;margin:0;font-size:.72rem;text-align:center;height:38px;">
+                  <span>Kumuha / Pumili ng Litrato</span>
+                  <input type="file" id="idPhotoInput" accept="image/*" capture="environment" style="display:none;" />
+                </label>
+                <button type="button" class="bhm" id="idPhotoSubmitBtn"
+                  style="flex:1;min-width:130px;display:none;height:38px;background:linear-gradient(135deg,var(--g4),var(--g3));border:none;color:#fff;">
+                  I-send sa Admin
+                </button>
+              </div>
+            </div>
+
+            <!-- Preserved Eligibility Box (for existing logic & tests) -->
+            <div id="eligibilityBox"
+              style="margin-top:10px;padding:10px 12px;border-radius:10px;">
+              <div
+                style="font-size:.62rem;font-weight:800;letter-spacing:1.5px;color:var(--g5);text-transform:uppercase;margin-bottom:5px;">
+                Eligibility Status</div>
+              <div id="eligibilityStatus" style="font-size:.88rem;font-weight:700;color:var(--white);">Checking...</div>
+              <div id="eligibilityReason" style="font-size:.72rem;color:var(--text-pale);margin-top:3px;font-weight:600;">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ══ RIGHT COLUMN: Prominent Announcements, Schedule, Claims & Profile ══ -->
+        <div class="portal-col-right">
+          <!-- ══ Announcements Panel (PROMINENT AT TOP OF RIGHT COLUMN) ══ -->
+          <div id="annPanel" class="portal-card" data-views="overview announcements" style="display:none;">
+            <div class="portal-section-head">
+              <span>Mga Anunsyo / Announcements</span>
+              <span class="portal-section-badge" style="background:rgba(110,194,71,.24);color:#a3f080;">Barangay Sta. Fe</span>
+            </div>
+            <div style="font-size:.65rem;color:var(--text-pale);margin-bottom:10px;line-height:1.4;">
+              I-click ang anunsyo para makita ang buong mensahe at kalakip na larawan.
+            </div>
+            <div id="annList" class="ann-scroll-wrap"></div>
+          </div>
+
+          <!-- ══ QUESTION 2: Upcoming Distribution Events ══ -->
+          <div class="portal-card" id="distEventsPanel" data-views="overview announcements">
+            <div class="portal-section-head">
+              <span>Mga Nakatakdang Pamamahagi / Schedule</span>
+              <span class="portal-section-badge" id="distEventsBadge">0 schedule</span>
+            </div>
+            <div id="distEventsList">
+              <div class="portal-empty-txt">Nilo-load ang mga schedule ng pamamahagi...</div>
+            </div>
+          </div>
+
+          <!-- ══ QUESTION 3: Claim History & Last Received ══ -->
+          <div class="portal-card" id="claimHistoryPanel" data-views="claims">
+            <div class="portal-section-head">
+              <span>Kasaysayan ng Ayuda / Claim History</span>
+              <span class="portal-section-badge" id="claimHistoryBadge">0 record</span>
+            </div>
+
+            <!-- Preserved status summary for quick glance and test compatibility -->
+            <div style="display:flex;gap:10px;margin-bottom:12px;">
+              <div
+                style="flex:1;background:rgba(12,28,6,.6);border:1px solid rgba(110,194,71,.2);border-radius:10px;padding:9px 11px;text-align:center;">
+                <div
+                  style="font-size:.58rem;font-weight:800;letter-spacing:1px;color:var(--g5);text-transform:uppercase;margin-bottom:3px;">
+                  Relief Status</div>
+                <div class="qiv" id="qStatus">—</div>
+              </div>
+              <div
+                style="flex:1;background:rgba(12,28,6,.6);border:1px solid rgba(110,194,71,.2);border-radius:10px;padding:9px 11px;text-align:center;">
+                <div
+                  style="font-size:.58rem;font-weight:800;letter-spacing:1px;color:var(--g5);text-transform:uppercase;margin-bottom:3px;">
+                  Last Received</div>
+                <div style="font-size:.76rem;font-weight:700;color:var(--white);" id="qDistDate">—</div>
+              </div>
+            </div>
+
+            <div id="claimHistoryList">
+              <div class="portal-empty-txt">Wala pang naitalang natanggap na ayuda.</div>
+            </div>
+          </div>
+
+          <!-- ══ Household Profile Record Details (Moved to 2nd Column below Claim History) ══ -->
+          <div class="portal-card" id="qProfileCard" data-views="profile">
+            <div class="portal-section-head">
+              <span>Impormasyon ng Sambahayan / Profile</span>
+              <span class="portal-section-badge">Barangay Record</span>
+            </div>
+            <div class="qi" style="background:none;border:none;padding:0;margin:0;">
+              <div class="qir"><span class="qil">Name</span><span class="qiv" id="qName">—</span></div>
+              <div class="qir"><span class="qil">Address</span><span class="qiv" id="qAddress">—</span></div>
+              <div class="qir"><span class="qil">Purok</span><span class="qiv" id="qPurok">—</span></div>
+              <div class="qir"><span class="qil">Contact</span><span class="qiv" id="qContact">—</span></div>
+              <div class="qir"><span class="qil">Family</span><span class="qiv" id="qFamily">—</span></div>
+              <div class="qir"><span class="qil">Category</span><span class="qiv" id="qVstatus">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+  <!-- ══ Official Printable QR Pass with Profile Info (shown only when printing) ══ -->
+  <div id="printablePass" class="printable-pass" style="display:none;" aria-hidden="true">
+    <div class="print-card">
+      <div class="print-header">
+        <img src="barangay-logo.jpeg" alt="Barangay Seal" class="print-logo" />
+        <div class="print-header-text">
+          <div class="print-republic">Republika ng Pilipinas &middot; Lalawigan ng Zambales</div>
+          <div class="print-brgy">BARANGAY STA. FE</div>
+          <div class="print-muni">Bayan ng San Marcelino</div>
+          <div class="print-title">OPISYAL NA QR PASS NG SAMBAHAYAN</div>
+        </div>
+      </div>
+
+      <div class="print-body">
+        <div class="print-qr-section">
+          <div class="print-qr-box" id="printQrImgWrap"></div>
+          <div class="print-qr-token" id="printQrToken"></div>
+          <div class="print-qr-sub">I-scan sa bawat pamamahagi ng ayuda</div>
+        </div>
+
+        <div class="print-info-section">
+          <div class="print-info-header">
+            <span>IMPORMASYON NG SAMBAHAYAN / PROFILE</span>
+            <span class="print-badge">BARANGAY RECORD</span>
+          </div>
+          <table class="print-table">
+            <tr>
+              <td class="print-lbl">NAME</td>
+              <td class="print-val" id="printName">&mdash;</td>
+            </tr>
+            <tr>
+              <td class="print-lbl">ADDRESS</td>
+              <td class="print-val" id="printAddress">&mdash;</td>
+            </tr>
+            <tr>
+              <td class="print-lbl">PUROK</td>
+              <td class="print-val" id="printPurok">&mdash;</td>
+            </tr>
+            <tr>
+              <td class="print-lbl">CONTACT</td>
+              <td class="print-val" id="printContact">&mdash;</td>
+            </tr>
+            <tr>
+              <td class="print-lbl">FAMILY</td>
+              <td class="print-val" id="printFamily">&mdash;</td>
+            </tr>
+            <tr>
+              <td class="print-lbl">CATEGORY</td>
+              <td class="print-val" id="printCategory">&mdash;</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+
+      <div class="print-footer">
+        <p class="print-note">Paalala: Ang opisyal na QR pass na ito ay para lamang sa rehistradong sambahayan. Bawal ipahiram o kopyahin nang walang pahintulot ng Barangay Sta. Fe.</p>
+        <div class="print-meta">ReliefTrack Digital System &middot; Barangay Sta. Fe, San Marcelino, Zambales</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+  <!-- ══ Announcement Full Details Modal (with Picture & Full Message) ══ -->
+  <div class="modal-overlay" id="annModal">
+    <div class="modal-box" style="max-width:540px;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;border-bottom:1px solid var(--line);padding-bottom:10px;">
+        <div>
+          <span class="portal-section-badge" id="modalAnnCat">[Notice]</span>
+          <div id="modalAnnMeta" style="font-size:.66rem;color:var(--text-pale);margin-top:4px;">—</div>
+        </div>
+        <button type="button" id="annModalCloseBtn" class="tbn" style="background:var(--g9);color:var(--g1);border:1px solid var(--line);border-radius:50%;width:30px;height:30px;font-size:.85rem;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;">✕</button>
+      </div>
+
+      <h3 id="modalAnnTitle" style="font-size:1.15rem;font-weight:900;color:var(--g1);margin-bottom:12px;line-height:1.35;">—</h3>
+
+      <!-- Announcement Image (if present) -->
+      <div id="modalAnnImgWrap" style="display:none;margin-bottom:14px;text-align:center;">
+        <a id="modalAnnImgLink" href="" target="_blank" rel="noopener noreferrer" title="Click to view full photo">
+          <img id="modalAnnImg" src="" alt="Announcement Picture" style="max-width:100%;max-height:320px;border-radius:10px;border:1px solid rgba(110,194,71,.35);object-fit:contain;background:var(--g9);cursor:zoom-in;"/>
+        </a>
+        <div style="font-size:.62rem;color:var(--text-pale);margin-top:4px;">I-click ang larawan para buksan sa bagong tab</div>
+      </div>
+
+      <div id="modalAnnBody" style="font-size:.82rem;color:var(--ink);line-height:1.6;white-space:pre-wrap;background:var(--g9);padding:14px 16px;border-radius:10px;border:1px solid var(--line);margin-bottom:16px;max-height:240px;overflow-y:auto;">—</div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" id="annModalCloseBtn2" class="bdl" style="height:38px;padding:0 22px;font-size:.74rem;">Isara / Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase SDK (compat v10.12) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="js/logo-data.js"></script>
+  <script src="js/vendor/html2canvas.min.js"></script>
+  <script src="js/firebase.js"></script>
+  <script src="js/qr-display.js"></script>
+  <script src="js/resident-ui.js"></script>
+</body>
+
+</html>

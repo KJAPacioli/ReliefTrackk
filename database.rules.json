@@ -1,0 +1,612 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "admins": {
+      ".read": false,
+      ".write": false
+    },
+    "staff": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin'",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin'",
+        ".validate": "newData.hasChildren(['name','username','role'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+        },
+        "username": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9._-]{3,30}$/)"
+        },
+        "role": {
+          ".validate": "newData.isString() && (newData.val() === 'staff' || newData.val() === 'admin' || newData.val() === 'sysadmin')"
+        },
+        "createdAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "approvedBy": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "staffRequests": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin'",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "(auth != null && auth.uid === $uid && !data.exists() && newData.exists()) || (auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')",
+        ".validate": "newData.hasChildren(['name','username','requestedRole','createdAt'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+        },
+        "username": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9._-]{3,30}$/)"
+        },
+        "requestedRole": {
+          ".validate": "newData.isString() && (newData.val() === 'staff' || newData.val() === 'admin')"
+        },
+        "createdAt": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "residents": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      ".indexOn": [
+        "qrToken",
+        "registeredAt"
+      ],
+      "$rid": {
+        ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (!data.exists() && newData.exists() && $rid.matches(/^res_[0-9]{10,16}_[a-z0-9]{5,12}$/))",
+        ".validate": "newData.hasChildren(['id','name','address','contact','familySize','vulnerabilityStatus','eligible','registeredAt'])",
+        "id": {
+          ".validate": "newData.val() === $rid"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 120"
+        },
+        "address": {
+          ".validate": "newData.isString() && newData.val().length >= 5 && newData.val().length <= 200"
+        },
+        "contact": {
+          ".validate": "newData.isString() && newData.val().length >= 7 && newData.val().length <= 30"
+        },
+        "purok": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "householdHead": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "idType": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
+        },
+        "familySize": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 30 && newData.val() % 1 === 0"
+        },
+        "vulnerabilityStatus": {
+          ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'indigent' || newData.val() === 'pwd' || newData.val() === 'senior' || newData.val() === 'disaster')"
+        },
+        "idVerified": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "eligible": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "revoked": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "idVerifiedBy": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && newData.isString()"
+        },
+        "idVerifiedAt": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && (newData.isNumber() || newData.isString())"
+        },
+        "eligibilityReason": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "approvedBy": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && newData.isString()"
+        },
+        "approvedAt": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && (newData.isNumber() || newData.isString())"
+        },
+        "revokedBy": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && newData.isString()"
+        },
+        "revokedAt": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && (newData.isNumber() || newData.isString())"
+        },
+        "distributed": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && newData.isBoolean()"
+        },
+        "distributedAt": {
+          ".validate": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) && (newData.isNumber() || newData.isString())"
+        },
+        "claimedItems": {
+          ".validate": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')"
+        },
+        "qrToken": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{32}$/)"
+        },
+        "lookupKey": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+        },
+        "idPhoto": {
+          ".validate": "newData.isString() && newData.val().length <= 250000"
+        },
+        "idPhotoStatus": {
+          ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'pending' || newData.val() === 'verified' || newData.val() === 'rejected')"
+        },
+        "idPhotoSubmittedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "idPhotoRejectReason": {
+          ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "registeredAt": {
+          ".validate": "newData.val() === now"
+        },
+        "updatedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "portal": {
+      "$token": {
+        ".read": true,
+        ".write": "(auth != null && root.child('staff').child(auth.uid).child('role').exists()) || (!data.exists() && newData.exists())",
+        ".validate": "$token.matches(/^[0-9a-f]{32}$/) && newData.hasChildren(['name','eligible','familySize'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 120"
+        },
+        "address": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+        },
+        "purok": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "contact": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
+        },
+        "familySize": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 30 && newData.val() % 1 === 0"
+        },
+        "vulnerabilityStatus": {
+          ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'indigent' || newData.val() === 'pwd' || newData.val() === 'senior' || newData.val() === 'disaster')"
+        },
+        "idType": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
+        },
+        "idVerified": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "eligible": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "revoked": {
+          ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
+        },
+        "eligibilityReason": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "registeredAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "lastClaimTitle": {
+          ".validate": "(auth != null && root.child('staff').child(auth.uid).child('role').exists()) && newData.isString() && newData.val().length <= 150"
+        },
+        "lastClaimAt": {
+          ".validate": "(auth != null && root.child('staff').child(auth.uid).child('role').exists()) && (newData.isNumber() || newData.isString())"
+        },
+        "claims": {
+          "$eid": {
+            ".validate": "(auth != null && root.child('staff').child(auth.uid).child('role').exists())"
+          }
+        },
+        "idPhotoStatus": {
+          ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'pending' || newData.val() === 'verified' || newData.val() === 'rejected')"
+        },
+        "idPhotoRejectReason": {
+          ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "idSubmissions": {
+      "$token": {
+        ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+        ".write": "$token.matches(/^[0-9a-f]{32}$/)",
+        ".validate": "newData.hasChildren(['photo','submittedAt'])",
+        "photo": {
+          ".validate": "newData.isString() && newData.val().length <= 250000"
+        },
+        "idType": {
+          ".validate": "newData.isString() && newData.val().length <= 50"
+        },
+        "submittedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "lookup": {
+      "$k": {
+        ".read": true,
+        ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (!data.exists() && newData.exists())",
+        ".validate": "$k.matches(/^[0-9a-f]{64}$/) && newData.isString() && newData.val().matches(/^[0-9a-f]{32}$/)"
+      }
+    },
+    "events": {
+      ".read": true,
+      "$eid": {
+        ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')",
+        ".validate": "newData.hasChildren(['title','category','eventDate','status'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "title": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+        },
+        "description": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 1000"
+        },
+        "category": {
+          ".validate": "newData.isString() && (newData.val() === 'distribution' || newData.val() === 'meeting' || newData.val() === 'advisory' || newData.val() === 'other')"
+        },
+        "eventDate": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+        },
+        "eventTime": {
+          ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{2}:[0-9]{2}$/))"
+        },
+        "location": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 150"
+        },
+        "postedBy": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "status": {
+          ".validate": "newData.isString() && (newData.val() === 'upcoming' || newData.val() === 'ongoing' || newData.val() === 'completed' || newData.val() === 'cancelled')"
+        },
+        "targetGroup": {
+          ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "targetPurok": {
+          ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "items": {
+          "$iid": {
+            ".validate": "newData.hasChildren(['name','unit','qty'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+            },
+            "unit": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+            },
+            "qty": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100000 && newData.val() % 1 === 0"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "createdAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "updatedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "claims": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      "$eid": {
+        "$rid": {
+          ".write": "(auth != null && root.child('staff').child(auth.uid).child('role').exists() && !data.exists() && newData.exists() && root.child('events').child($eid).child('status').val() === 'ongoing' && root.child('events').child($eid).child('category').val() === 'distribution' && root.child('residents').child($rid).child('eligible').val() === true && root.child('residents').child($rid).child('revoked').val() !== true) || (auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin' && data.exists() && !newData.exists())",
+          ".validate": "newData.hasChildren(['residentId','eventId','name','by','uid','at'])",
+          "residentId": {
+            ".validate": "newData.val() === $rid"
+          },
+          "eventId": {
+            ".validate": "newData.val() === $eid"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+          },
+          "uid": {
+            ".validate": "newData.val() === auth.uid"
+          },
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "legacyAt": {
+            ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+          },
+          "items": {
+            "$i": {
+              ".validate": true
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "inventory": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      "$iid": {
+        ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (auth != null && root.child('staff').child(auth.uid).child('role').exists() && data.exists() && newData.exists() && newData.child('totalQty').val() === data.child('totalQty').val() && newData.child('name').val() === data.child('name').val())",
+        ".validate": "$iid.matches(/^[A-Za-z0-9_]{3,60}$/) && newData.hasChildren(['id','name','totalQty','remainingQty','unit'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+        },
+        "category": {
+          ".validate": "newData.isString() && (newData.val() === 'food' || newData.val() === 'non-food' || newData.val() === 'medicine' || newData.val() === 'clothing' || newData.val() === 'other')"
+        },
+        "totalQty": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000000 && newData.val() % 1 === 0"
+        },
+        "remainingQty": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= newData.parent().child('totalQty').val()"
+        },
+        "unit": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+        },
+        "expirationDate": {
+          ".validate": "newData.isString() && newData.val().length <= 30"
+        },
+        "batchNo": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "addedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "updatedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "ledger": {
+          "$k": {
+            ".validate": "$k.matches(/^[A-Za-z0-9_]+$/) && newData.hasChildren(['q','t'])",
+            "q": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100000000 && newData.val() % 1 === 0"
+            },
+            "t": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "stockMovements": {
+      ".read": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')",
+      ".indexOn": [
+        "at"
+      ],
+      "$mid": {
+        ".write": "auth != null && root.child('staff').child(auth.uid).child('role').exists() && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['id','itemId','type','qty','by','uid','at'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "itemId": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "itemName": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "type": {
+          ".validate": "newData.isString() && (newData.val() === 'in' || newData.val() === 'out' || newData.val() === 'release' || newData.val() === 'adjust' || newData.val() === 'delete')"
+        },
+        "qty": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000000"
+        },
+        "ref": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 160"
+        },
+        "by": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "uid": {
+          ".validate": "newData.val() === auth.uid"
+        },
+        "at": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "scanLogs": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      "$id": {
+        ".write": "auth != null && root.child('staff').child(auth.uid).child('role').exists() && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['id','residentId','result','scannedBy','uid','scannedAt'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "residentId": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "address": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+        },
+        "familySize": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+        },
+        "eventId": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "eventTitle": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 150"
+        },
+        "reason": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+        },
+        "result": {
+          ".validate": "newData.isString() && (newData.val() === 'success' || newData.val() === 'duplicate' || newData.val() === 'rejected')"
+        },
+        "items": {
+          "$i": {
+            ".validate": true
+          }
+        },
+        "scannedBy": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "uid": {
+          ".validate": "newData.val() === auth.uid"
+        },
+        "scannedAt": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "auditTrail": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').val() === 'sysadmin'",
+      "$id": {
+        ".write": "auth != null && root.child('staff').child(auth.uid).child('role').exists() && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['action','entityType','performedBy','uid','timestamp'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "action": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+        },
+        "entityType": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 40"
+        },
+        "entityId": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
+        },
+        "label": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 200"
+        },
+        "performedBy": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "role": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 20"
+        },
+        "uid": {
+          ".validate": "newData.val() === auth.uid"
+        },
+        "timestamp": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "announcements": {
+      ".read": true,
+      "$id": {
+        ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')",
+        ".validate": "newData.hasChildren(['title','body','createdAt'])",
+        "id": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "title": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+        },
+        "body": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 2000"
+        },
+        "category": {
+          ".validate": "newData.isString() && (newData.val() === 'general' || newData.val() === 'schedule' || newData.val() === 'advisory' || newData.val() === 'eligibility')"
+        },
+        "postedBy": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "active": {
+          ".validate": "newData.isBoolean()"
+        },
+        "createdAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "updatedAt": {
+          ".validate": "(newData.isNumber() || newData.isString())"
+        },
+        "image": {
+          ".validate": "newData.isString() && newData.val().length <= 250000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "eligibilityCriteria": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')",
+      ".validate": "newData.hasChildren(['requireIdVerification'])",
+      "includeIndigent": {
+        ".validate": "newData.isBoolean()"
+      },
+      "includePWD": {
+        ".validate": "newData.isBoolean()"
+      },
+      "includeSenior": {
+        ".validate": "newData.isBoolean()"
+      },
+      "includeDisaster": {
+        ".validate": "newData.isBoolean()"
+      },
+      "requireIdVerification": {
+        ".validate": "newData.isBoolean()"
+      },
+      "minFamilySize": {
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 30 && newData.val() % 1 === 0"
+      },
+      "notes": {
+        ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 500"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "systemConfig": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
+      ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')"
+    },
+    "aiRateLimits": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

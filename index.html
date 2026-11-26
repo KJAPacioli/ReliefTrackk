@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>ReliefTrack — Barangay Sta. Fe</title>
+  <meta name="description" content="ReliefTrack is a digital system for relief distribution and transparency in Barangay Sta. Fe, San Marcelino, Zambales."/>
+  <link rel="stylesheet" href="css/style.css"/>
+</head>
+<body class="lp">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.5.3 4 2.4 4 5"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></symbol>
+<symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M4 12h16"/></symbol>
+<symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></symbol>
+<symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 001 1h2l7 4V6L6 10H4a1 1 0 00-1 1z"/><path d="M16.5 9a4 4 0 010 6"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16"/><path d="M8 16v-5M12 16V8M16 16v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 00-1 1v14a1 1 0 001 1h4M16 8l4 4-4 4M20 12H9"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5L15.5 10"/></symbol>
+<symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z"/></symbol>
+</defs></svg>
+
+
+<!-- ── Navigation ── -->
+<header class="lp-nav" id="lpNav">
+  <div class="lp-wrap lp-nav-in">
+    <a class="lp-brand" href="#home"><img src="barangay-logo.jpeg" alt="Barangay Sta. Fe Seal"/><span><b class="r">Relief</b><span class="t">Track</span></span></a>
+    <nav class="lp-links" id="lpLinks" aria-label="Main">
+      <a href="#home" class="active">Home</a>
+      <a href="#about">About</a>
+      <a href="#how">How It Works</a>
+      <a href="#features">Features</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="lp-actions">
+      <div class="lp-login" id="lpLogin">
+        <button type="button" class="btn btn-primary btn-sm" id="lpLoginBtn" aria-haspopup="true" aria-expanded="false">Login</button>
+        <div class="lp-menu" role="menu">
+          <a role="menuitem" href="resident-register.html#find"><svg class="ic ic-lg"><use href="#i-user"/></svg><span>Resident Login<small>Find your QR pass</small></span></a>
+          <button type="button" role="menuitem" id="staffBtn"><svg class="ic ic-lg"><use href="#i-shield"/></svg><span>Staff / Admin Login<small>Barangay officials only</small></span></button>
+        </div>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="resident-register.html">Get Started</a>
+    </div>
+    <button type="button" class="lp-burger" id="lpBurger" aria-label="Menu"><svg class="ic ic-lg"><use href="#i-menu"/></svg></button>
+  </div>
+</header>
+
+<main>
+<!-- ── Home ── -->
+<section class="lp-hero" id="home">
+  <div class="lp-wrap">
+    <div class="lp-hero-grid">
+      <div>
+        <div class="lp-eyebrow"><i></i><span id="greeting">Magandang Umaga!</span></div>
+        <h1 class="lp-h1">Relief<span>Track</span></h1>
+        <p class="lp-tag">Transparent. Organized. For Our Community.</p>
+        <p class="lp-lead">A digital system for relief distribution and transparency in Barangay Sta. Fe, San Marcelino, Zambales.</p>
+        <div class="lp-cta">
+          <button type="button" class="btn btn-primary" id="residentBtn">Get Started &rarr;</button>
+          <a class="btn btn-ghost" href="#about">Learn More</a>
+        </div>
+      </div>
+
+      <div class="lp-panel">
+        <div class="lp-seal"><img src="barangay-logo.jpeg" alt="Barangay Sta. Fe Seal"/><div><b>Barangay Sta. Fe</b><span>San Marcelino, Zambales</span></div></div>
+        <div class="lp-ann" id="pubAnnouncements">
+          <div class="lp-ann-head"><span>Latest Announcements</span><span>Sta. Fe Bulletin</span></div>
+          <div id="pubAnnList"><div style="padding:12px 0;color:var(--text-pale);font-size:.78rem;font-style:italic;">Nilo-load ang mga anunsyo ng barangay...</div></div>
+        </div>
+        <p class="lp-note">Paalala sa mga Residente: Dalhin ang inyong opisyal na QR code pass kapag may iskedyul ng pamamahagi sa inyong purok.</p>
+      </div>
+    </div>
+
+    <div class="lp-tiles">
+      <div class="lp-tile"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-users"/></svg></div><b>Register Your Household</b></div>
+      <div class="lp-tile"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-qr"/></svg></div><b>Get Your QR Code</b></div>
+      <div class="lp-tile"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-shield"/></svg></div><b>Claim Relief Securely</b></div>
+      <div class="lp-tile"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-chart"/></svg></div><b>Track in Real-Time</b></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── About ── -->
+<section class="lp-sec" id="about">
+  <div class="lp-wrap lp-about">
+    <div class="lp-about-art"><img src="barangay-logo.jpeg" alt="Barangay Sta. Fe Seal"/><b>Barangay Sta. Fe</b><span>San Marcelino, Zambales</span></div>
+    <div>
+      <div class="lp-kicker">About ReliefTrack</div>
+      <h2 class="lp-h2">A fair, fast, and transparent relief process</h2>
+      <p class="lp-sub">ReliefTrack helps ensure a fair, fast, and transparent relief distribution process for all residents of Barangay Sta. Fe. Every household is registered once, verified by barangay staff, and served through a secure QR pass.</p>
+      <ul class="lp-checks">
+        <li><svg class="ic"><use href="#i-check"/></svg>One verified record per household, with ID checked in person.</li>
+        <li><svg class="ic"><use href="#i-check"/></svg>Each household can claim only once per distribution event.</li>
+        <li><svg class="ic"><use href="#i-check"/></svg>Stock, claims, and announcements are tracked in one place.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ── How It Works ── -->
+<section class="lp-sec alt" id="how">
+  <div class="lp-wrap lp-center">
+    <div class="lp-kicker">How It Works</div>
+    <h2 class="lp-h2">From registration to relief in four steps</h2>
+    <div class="lp-steps" style="text-align:left">
+      <div class="lp-step"><b>Register</b><p>Fill out the household form online. You receive a private QR pass right away.</p></div>
+      <div class="lp-step"><b>Verify</b><p>Barangay staff verify your valid ID and approve your household based on the eligibility criteria.</p></div>
+      <div class="lp-step"><b>Check Schedule</b><p>Follow announcements and distribution schedules for your purok in your resident dashboard.</p></div>
+      <div class="lp-step"><b>Claim</b><p>Show your QR code at the distribution site. Staff scan it and your claim is recorded instantly.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── Features ── -->
+<section class="lp-sec" id="features">
+  <div class="lp-wrap lp-center">
+    <div class="lp-kicker">System Features</div>
+    <h2 class="lp-h2">Built for residents and barangay staff</h2>
+    <div class="lp-feats" style="text-align:left">
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-users"/></svg></div><b>Household Registry</b><p>Verified records with purok, family size, and vulnerability category.</p></div>
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-lock"/></svg></div><b>Private QR Pass</b><p>The QR holds only a random token — no personal data is exposed.</p></div>
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-scan"/></svg></div><b>QR Scan &amp; Verification</b><p>Instant checks for eligibility, ID status, and duplicate claims.</p></div>
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-box"/></svg></div><b>Inventory Tracking</b><p>Stock levels and low-stock alerts, deducted automatically per claim.</p></div>
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-file"/></svg></div><b>Reports &amp; Transparency</b><p>Distribution reports and an audit trail of every action.</p></div>
+      <div class="lp-feat"><div class="lp-chip"><svg class="ic ic-lg"><use href="#i-megaphone"/></svg></div><b>Announcements</b><p>Schedules and advisories posted by the barangay, visible to everyone.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── FAQ ── -->
+<section class="lp-sec alt" id="faq">
+  <div class="lp-wrap lp-center">
+    <div class="lp-kicker">FAQ</div>
+    <h2 class="lp-h2">Frequently asked questions</h2>
+    <div class="lp-faq" style="text-align:left">
+      <details><summary>Who can register in ReliefTrack?</summary><p>Residents of Barangay Sta. Fe, San Marcelino, Zambales. Registration is per household.</p></details>
+      <details><summary>How do I get my QR code?</summary><p>Complete the registration form. Your private QR pass is shown right after you submit.</p></details>
+      <details><summary>I lost my QR code. What do I do?</summary><p>Use Resident Login, then “Find My QR Code” with your full name and the mobile number you registered with. If you cannot find your account, ask barangay staff for help.</p></details>
+      <details><summary>Why do I need to show my ID?</summary><p>Barangay staff verify your valid ID in person to make sure every household is real and counted only once.</p></details>
+      <details><summary>Can my household claim more than once?</summary><p>No. Each household can claim once per distribution event; repeat scans are rejected automatically.</p></details>
+      <details><summary>Where can I see the distribution schedule?</summary><p>On this page under Latest Announcements, and in your resident dashboard under Announcements.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- ── Community banner ── -->
+<section class="lp-sec" style="padding-bottom:0">
+  <div class="lp-wrap">
+    <div class="lp-banner">
+      <div><h3>Together, We Build a Stronger Community</h3><p>ReliefTrack — Because every family matters.</p></div>
+      <a class="btn" href="resident-register.html">Get Started &rarr;</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="lp-foot">
+  <div class="lp-wrap lp-foot-in">
+    <span>&copy; 2026 ReliefTrack. All rights reserved.</span>
+    <span class="loc"><svg class="ic"><use href="#i-pin"/></svg>Barangay Sta. Fe, San Marcelino, Zambales</span>
+  </div>
+</footer>
+
+<!-- Firebase SDK (compat v10.12) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script src="js/firebase.js"></script>
+<script src="js/index.js"></script>
+</body>
+</html>

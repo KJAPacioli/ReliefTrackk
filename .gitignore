@@ -1,0 +1,9 @@
+.vercel
+node_modules/
+.env
+.env.*
+!.env.example
+.secret.local
+firebase-debug.log*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>ReliefTrack — Dashboard</title>
+  <link rel="stylesheet" href="css/style.css"/>
+  <style>
+    /* Pending Approval Alert */
+    #pendingApprovalAlert {
+      display:none; align-items:center; gap:12px;
+      background:linear-gradient(135deg,#fff3cd,#ffeaa7);
+      border:2px solid #f0c040; border-radius:14px;
+      padding:13px 20px; margin-bottom:16px;
+      box-shadow:0 3px 12px rgba(240,192,64,.2); cursor:pointer;
+    }
+    #pendingApprovalAlert .pa-icon  { font-size:1.4rem; }
+    #pendingApprovalAlert .pa-text  { flex:1; }
+    #pendingApprovalAlert .pa-title { font-size:.85rem; font-weight:800; color:#7a5a00; }
+    #pendingApprovalAlert .pa-sub   { font-size:.73rem; color:#996600; font-weight:600; }
+    #pendingApprovalAlert .pa-badge { background:#f0c040; color:#7a5a00; font-weight:900; font-size:.9rem; padding:4px 12px; border-radius:99px; }
+
+    /* ── ID Verification Modal ── */
+    .modal-overlay {
+      position:fixed; inset:0; background:rgba(0,0,0,.65);
+      z-index:1000; display:none; align-items:center; justify-content:center;
+      padding:20px;
+    }
+    .modal-overlay.open { display:flex; }
+    .modal-box {
+      background:#fff; border:1px solid var(--line);
+      border-radius:20px; padding:28px; max-width:480px; width:100%;
+      box-shadow:0 24px 80px rgba(0,0,0,.5);
+      animation:modalIn .3s cubic-bezier(.16,1,.3,1) both;
+    }
+    @keyframes modalIn { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
+    .modal-title { font-size:1.1rem; font-weight:800; color:var(--g1); margin-bottom:4px; }
+    .modal-sub   { font-size:.74rem; color:var(--text-muted); margin-bottom:20px; }
+    .modal-id-preview {
+      width:100%; max-height:220px; object-fit:contain;
+      border-radius:10px; border:1px solid rgba(110,194,71,.2);
+      background:var(--g9); display:block; margin-bottom:14px;
+    }
+    .modal-info-row { display:flex; gap:8px; margin-bottom:8px; align-items:center; }
+    .modal-info-label { font-size:.64rem; font-weight:800; color:var(--g5); letter-spacing:1px; text-transform:uppercase; width:80px; flex-shrink:0; }
+    .modal-info-val   { font-size:.82rem; font-weight:600; color:var(--ink); }
+    .modal-actions    { display:flex; gap:9px; margin-top:18px; }
+    .modal-btn-verify { flex:1; height:42px; background:linear-gradient(135deg,var(--g4),var(--g3)); border:none; border-radius:10px; color:#fff; font-family:inherit; font-weight:800; font-size:.78rem; cursor:pointer; transition:all .2s; }
+    .modal-btn-verify:hover { transform:translateY(-1px); box-shadow:0 6px 20px rgba(46,132,28,.4); }
+    .modal-btn-close  { flex:0 0 auto; height:42px; padding:0 18px; background:var(--g9); border:1px solid #c8e0b3; border-radius:10px; color:var(--g2); font-family:inherit; font-weight:700; font-size:.78rem; cursor:pointer; }
+
+    /* ── Events ── */
+    .event-card {
+      background:#fff; border-radius:14px; padding:18px 20px;
+      border-left:4px solid var(--g4); margin-bottom:12px;
+      box-shadow:var(--sh-sm); display:flex; gap:16px; align-items:flex-start;
+      transition:box-shadow .2s, transform .2s;
+    }
+    .event-card:hover { box-shadow:var(--sh-md); transform:translateY(-1px); }
+    .event-card.ev-distribution { border-left-color:#27ae60; }
+    .event-card.ev-meeting      { border-left-color:#2980b9; }
+    .event-card.ev-advisory     { border-left-color:#e67e22; }
+    .event-card.ev-other        { border-left-color:#8e44ad; }
+
+    .event-date-box {
+      min-width:54px; text-align:center;
+      background:var(--g9); border-radius:10px; padding:8px 6px;
+    }
+    .event-date-day   { font-size:1.5rem; font-weight:900; color:var(--g2); line-height:1; }
+    .event-date-month { font-size:.62rem; font-weight:800; color:var(--text-muted); text-transform:uppercase; letter-spacing:1px; }
+    .event-date-time  { font-size:.62rem; font-weight:700; color:var(--g4); margin-top:3px; }
+
+    .event-body { flex:1; }
+    .event-title { font-size:.9rem; font-weight:800; color:var(--g2); margin-bottom:3px; }
+    .event-desc  { font-size:.76rem; color:var(--text-muted); line-height:1.5; margin-bottom:6px; }
+    .event-meta  { font-size:.66rem; color:var(--text-muted); display:flex; gap:12px; flex-wrap:wrap; }
+
+    .ev-status-badge {
+      display:inline-flex; align-items:center; gap:3px;
+      padding:2px 8px; border-radius:100px;
+      font-size:.62rem; font-weight:800;
+    }
+    .evs-upcoming  { background:#e8f5e0; color:var(--g3); }
+    .evs-ongoing   { background:#d4eeff; color:#1a6aaa; }
+    .evs-completed { background:#e8e8e8; color:#666; }
+    .evs-cancelled { background:#ffe8e8; color:#cc2200; }
+
+    /* ── AI Analytics ── */
+    .ai-card {
+      background:#fff; border-radius:16px; padding:22px 20px;
+      box-shadow:var(--sh-sm); margin-bottom:14px;
+      border:1.5px solid #edf5e0;
+    }
+    .ai-card-header {
+      display:flex; align-items:center; gap:10px; margin-bottom:14px;
+    }
+    .ai-icon-wrap {
+      width:38px; height:38px; border-radius:10px;
+      background:linear-gradient(135deg,var(--g3),var(--g4));
+      display:flex; align-items:center; justify-content:center;
+      font-size:.95rem; flex-shrink:0;
+      box-shadow:0 4px 12px rgba(46,132,28,.3);
+    }
+    .ai-card-title { font-size:.9rem; font-weight:800; color:var(--g2); }
+    .ai-card-sub   { font-size:.68rem; color:var(--text-muted); }
+
+    .ai-response {
+      font-size:.82rem; line-height:1.75; color:var(--text-mid);
+      white-space:pre-wrap; min-height:60px;
+    }
+    .ai-response.loading {
+      display:flex; align-items:center; gap:10px;
+      color:var(--text-muted); font-style:italic; font-size:.78rem;
+    }
+    .ai-loading-dots span {
+      display:inline-block; width:5px; height:5px; border-radius:50%;
+      background:var(--g4); margin:0 2px;
+      animation:dot-bounce .9s infinite;
+    }
+    .ai-loading-dots span:nth-child(2) { animation-delay:.15s; }
+    .ai-loading-dots span:nth-child(3) { animation-delay:.3s; }
+    @keyframes dot-bounce { 0%,80%,100%{transform:scale(0.7);opacity:.5} 40%{transform:scale(1);opacity:1} }
+
+    .ai-btn {
+      display:inline-flex; align-items:center; gap:6px;
+      padding:8px 18px; border-radius:100px; border:none;
+      background:linear-gradient(135deg,var(--g4),var(--g3));
+      color:#fff; font-family:inherit; font-size:.74rem;
+      font-weight:800; cursor:pointer; transition:all .2s;
+      box-shadow:0 4px 14px rgba(46,132,28,.3); margin-top:12px;
+    }
+    .ai-btn:hover { transform:translateY(-2px); box-shadow:0 8px 22px rgba(46,132,28,.45); }
+    .ai-btn:disabled { opacity:.5; cursor:not-allowed; transform:none; }
+
+    .ai-regenerate {
+      background:none; border:1.5px solid #d8ecb8; color:var(--g3);
+      font-family:inherit; font-size:.7rem; font-weight:700;
+      padding:5px 13px; border-radius:100px; cursor:pointer;
+      transition:all .2s; margin-left:8px;
+    }
+    .ai-regenerate:hover { background:var(--g9); }
+
+    .insight-chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+    .insight-chip {
+      padding:5px 13px; border-radius:100px;
+      font-size:.7rem; font-weight:700; cursor:pointer;
+      border:1.5px solid #d8ecb8; background:var(--g9);
+      color:var(--g3); transition:all .2s;
+    }
+    .insight-chip:hover, .insight-chip.active {
+      background:var(--g4); color:#fff; border-color:var(--g4);
+    }
+
+    /* ── Hardening additions ── */
+    .sr.sr4 { grid-template-columns:repeat(4,1fr); }
+    @media(max-width:680px){ .sr.sr4 { grid-template-columns:1fr 1fr; } }
+    @media(max-width:390px){ .sr.sr4 { grid-template-columns:1fr; } }
+    .db-banner { display:none; background:#ffe8e8; border:2px solid #e06060; color:#8a1c1c; border-radius:12px; padding:11px 16px; margin-bottom:14px; font-size:.78rem; font-weight:700; }
+    .db-banner.show { display:block; }
+    #lowStockAlert { display:none; background:#fff3cd; border:2px solid #f0c040; color:#7a5a00; border-radius:12px; padding:11px 16px; margin-bottom:14px; font-size:.78rem; font-weight:700; }
+    .dup-badge { display:inline-block; background:#ffe0b2; color:#8a4b00; border-radius:100px; font-size:.58rem; font-weight:800; padding:1px 7px; margin-left:4px; }
+    .evt-items-grid { display:grid; grid-template-columns:1fr 90px; gap:6px 10px; align-items:center; }
+    .evt-items-grid span { font-size:.75rem; font-weight:700; color:var(--g2); }
+    .instr-box { background:rgba(240,192,64,.1); border:1px solid rgba(240,192,64,.35); border-radius:10px; padding:11px 13px; font-size:.76rem; color:#6b4e00; line-height:1.55; margin-bottom:14px; }
+    .code-big { font-size:1.7rem; font-weight:900; letter-spacing:5px; color:var(--g1); text-align:center; margin:10px 0; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body class="db">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.5.3 4 2.4 4 5"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></symbol>
+<symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><path d="M4 12h16"/></symbol>
+<symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></symbol>
+<symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 001 1h2l7 4V6L6 10H4a1 1 0 00-1 1z"/><path d="M16.5 9a4 4 0 010 6"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16"/><path d="M8 16v-5M12 16V8M16 16v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 00-1 1v14a1 1 0 001 1h4M16 8l4 4-4 4M20 12H9"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1-1.5 2M12 17h.01"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5L15.5 10"/></symbol>
+<symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+</defs></svg>
+
+
+<!-- ── Sidebar ── -->
+<nav class="nb side" aria-label="Admin">
+  <a class="nav-brand" href="index.html" title="ReliefTrack home"><img src="barangay-logo.jpeg" alt="Brgy Seal" class="nav-logo"/><div class="nlo"><span class="nlr">Relief</span><span class="nlt">Track</span></div></a>
+  <div class="nls" id="navLinks">
+    <button class="nl active" data-section="dashboard"><svg class="ic"><use href="#i-home"/></svg><span>Dashboard</span></button>
+    <button class="nl" data-section="residents"><svg class="ic"><use href="#i-users"/></svg><span>Beneficiaries</span></button>
+    <button class="nl" data-section="scanner"><svg class="ic"><use href="#i-scan"/></svg><span>QR Scanner</span></button>
+    <button class="nl" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg><span>Inventory</span></button>
+    <button class="nl" data-section="events"><svg class="ic"><use href="#i-calendar"/></svg><span>Events</span></button>
+    <button class="nl" data-section="announcements"><svg class="ic"><use href="#i-megaphone"/></svg><span>Announcements</span></button>
+    <button class="nl" data-section="ai"><svg class="ic"><use href="#i-trend"/></svg><span>Analytics</span></button>
+    <button class="nl" data-section="insights"><svg class="ic"><use href="#i-spark"/></svg><span>AI Insights</span></button>
+    <button class="nl" data-section="reports"><svg class="ic"><use href="#i-file"/></svg><span>Reports</span></button>
+    <button class="nl" data-section="eligibility"><svg class="ic"><use href="#i-check"/></svg><span>Eligibility</span></button>
+    <button class="nl" data-section="users"><svg class="ic"><use href="#i-user"/></svg><span>Users</span></button>
+    <button class="nl" data-section="audit"><svg class="ic"><use href="#i-search"/></svg><span>Activity Log</span></button>
+  </div>
+  <button class="lgb" id="logoutBtn"><svg class="ic"><use href="#i-logout"/></svg><span>Logout</span></button>
+  <button class="hb" id="hamburgerBtn" aria-label="Menu"><svg class="ic ic-lg"><use href="#i-menu"/></svg></button>
+</nav>
+
+<!-- Mobile Menu -->
+<div class="mm" id="mobileMenu">
+  <a class="mm-link" data-section="dashboard"><svg class="ic"><use href="#i-home"/></svg>Dashboard</a>
+  <a class="mm-link" data-section="residents"><svg class="ic"><use href="#i-users"/></svg>Beneficiaries</a>
+  <a class="mm-link" data-section="scanner"><svg class="ic"><use href="#i-scan"/></svg>QR Scanner</a>
+  <a class="mm-link" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg>Inventory</a>
+  <a class="mm-link" data-section="events"><svg class="ic"><use href="#i-calendar"/></svg>Events</a>
+  <a class="mm-link" data-section="announcements"><svg class="ic"><use href="#i-megaphone"/></svg>Announcements</a>
+  <a class="mm-link" data-section="ai"><svg class="ic"><use href="#i-trend"/></svg>Analytics</a>
+  <a class="mm-link" data-section="insights"><svg class="ic"><use href="#i-spark"/></svg>AI Insights</a>
+  <a class="mm-link" data-section="reports"><svg class="ic"><use href="#i-file"/></svg>Reports</a>
+  <a class="mm-link" data-section="eligibility"><svg class="ic"><use href="#i-check"/></svg>Eligibility</a>
+  <a class="mm-link" data-section="users"><svg class="ic"><use href="#i-user"/></svg>Users</a>
+  <a class="mm-link" data-section="audit"><svg class="ic"><use href="#i-search"/></svg>Activity Log</a>
+  <a id="mobileLogout" style="color:#ff9090;"><svg class="ic"><use href="#i-logout"/></svg>Logout</a>
+</div>
+
+<!-- ── Edit event modal ── -->
+<div class="modal-overlay" id="evtEditModal">
+  <div class="modal-box" style="max-width:640px;max-height:92vh;overflow:auto;">
+    <div class="modal-title">Edit Event</div>
+    <div class="modal-sub" id="evtEditSub"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div style="grid-column:span 2;"><label class="fl2">Title</label><input class="dash-input" id="evtEditTitle" maxlength="120"/></div>
+      <div><label class="fl2">Date</label><input class="dash-input" type="date" id="evtEditDate"/></div>
+      <div><label class="fl2">Time</label><input class="dash-input" type="time" id="evtEditTime"/></div>
+      <div style="grid-column:span 2;"><label class="fl2">Location</label><input class="dash-input" id="evtEditLoc" maxlength="150"/></div>
+      <div style="grid-column:span 2;"><label class="fl2">Description</label><textarea class="dash-input" id="evtEditDesc" rows="2" maxlength="1000" style="resize:vertical;"></textarea></div>
+      <div>
+        <label class="fl2">Target Beneficiary Groups</label>
+        <input type="hidden" id="evtEditTargetGroup" value="all"/>
+        <div id="evtEditTargetGroupsWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;cursor:pointer;font-weight:700;margin-bottom:4px;color:var(--g3);">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="all" checked/> [All] All Registered Residents
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="senior" checked/> Senior Citizens
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="indigent" checked/> Indigent / 4Ps Beneficiaries
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="pwd" checked/> Persons with Disabilities (PWD)
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="disaster" checked/> Disaster-Affected Families
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetGroupCheck" value="none" checked/> Regular / Non-vulnerable Households
+            </label>
+          </div>
+      </div>
+      <div>
+        <label class="fl2">Target Purok</label>
+        <input type="hidden" id="evtEditTargetPurok" value="all"/>
+        <div id="evtEditTargetPuroksWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;cursor:pointer;font-weight:700;margin-bottom:4px;color:var(--g3);">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="all" checked/> [All] All Puroks (1–5)
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 1" checked/> Purok 1
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 2" checked/> Purok 2
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 3" checked/> Purok 3
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 4" checked/> Purok 4
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 5" checked/> Purok 5
+            </label>
+          </div>
+      </div>
+    </div>
+    <div class="modal-actions"><button class="modal-btn-close" id="evtEditCancel">Cancel</button><button class="bs" id="evtEditSave" style="margin:0;flex:1;">Save Changes</button></div>
+  </div>
+</div>
+
+<!-- ── Edit inventory item modal ── -->
+<div class="modal-overlay" id="invEditModal">
+  <div class="modal-box" style="max-width:460px;">
+    <div class="modal-title">Item Details</div>
+    <div class="modal-sub" id="invEditSub">—</div>
+    <div id="invEditInfo" style="font-size:.78rem;font-weight:700;color:var(--g2);background:var(--g9);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:10px;"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div style="grid-column:span 2;"><label class="fl2" for="invEditName">Item name</label><input class="dash-input" id="invEditName" maxlength="80"/></div>
+      <div><label class="fl2" for="invEditCat">Category</label><select class="dash-input" id="invEditCat"><option value="food">Food</option><option value="non-food">Non-Food</option><option value="medicine">Medicine</option><option value="clothing">Clothing</option><option value="other">Other</option></select></div>
+      <div><label class="fl2" for="invEditUnit">Unit</label><input class="dash-input" id="invEditUnit" maxlength="20"/></div>
+      <div style="grid-column:span 2;"><label class="fl2" for="invEditExpiry">Expiration Date <small style="font-weight:600;color:var(--text-muted);">(leave empty if none)</small></label><input class="dash-input" type="date" id="invEditExpiry"/></div>
+    </div>
+    <div class="modal-actions"><button class="modal-btn-close" id="invEditCancel">Cancel</button><button class="bs" id="invEditSave" style="margin:0;flex:1;">Save</button></div>
+  </div>
+</div>
+
+<!-- ── Change purok modal ── -->
+<div class="modal-overlay" id="purokModal">
+  <div class="modal-box" style="max-width:420px;">
+    <div class="modal-title">Change Purok</div>
+    <div class="modal-sub" id="purokModalSub">—</div>
+    <label class="fl2" for="purokSelect">Purok</label>
+    <select class="dash-input" id="purokSelect"></select>
+    <div class="modal-actions"><button class="modal-btn-close" id="purokCancel">Cancel</button><button class="bs" id="purokSave" style="margin:0;flex:1;">Save</button></div>
+  </div>
+</div>
+
+<!-- ── ID Verification Modal ── -->
+<div class="modal-overlay" id="idModal">
+  <div class="modal-box" style="max-width:520px;">
+    <div class="modal-title">ID Verification</div>
+    <div class="modal-sub">Review the resident's submitted ID photo or verify original ID in person.</div>
+    <div class="instr-box" id="modalInstr">Check that the <strong>name, photo, and address</strong> match this household record before verifying.</div>
+    
+    <!-- ID Photo Display (if submitted) -->
+    <div id="modalIdImgWrap" style="text-align:center;margin-bottom:14px;display:none;">
+      <a id="modalIdImgLink" href="" target="_blank" rel="noopener noreferrer" title="Click to view full image">
+        <img id="modalIdImg" src="" alt="Submitted ID Photo" class="modal-id-preview" style="cursor:zoom-in;max-height:220px;border:1px solid rgba(110,194,71,.4);"/>
+      </a>
+      <div style="font-size:.65rem;color:var(--text-muted);margin-top:4px;">Click photo to open full resolution in new tab</div>
+    </div>
+    
+    <div class="modal-info-row"><span class="modal-info-label">Name</span><span class="modal-info-val" id="modalName">—</span></div>
+    <div class="modal-info-row"><span class="modal-info-label">ID Type</span><span class="modal-info-val" id="modalIdType">—</span></div>
+    <div class="modal-info-row"><span class="modal-info-label">Category</span><span class="modal-info-val" id="modalCategory">—</span></div>
+    <div class="modal-info-row"><span class="modal-info-label">Status</span><span class="modal-info-val" id="modalIdStatus">—</span></div>
+    
+    <div class="modal-actions" style="flex-wrap:wrap;">
+      <button class="modal-btn-verify" id="modalVerifyBtn">Mark ID as Verified</button>
+      <button class="modal-btn-close" id="modalRejectBtn" style="display:none;background:#ffeceb;border:1px solid #f1b5b0;color:#b3261e;">Reject Photo</button>
+      <button class="modal-btn-close" id="modalCloseBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Portal Access Modal (new QR issued) ── -->
+<div class="modal-overlay" id="portalModal">
+  <div class="modal-box">
+    <div class="modal-title">Resident Portal Access</div>
+    <div class="modal-sub" id="portalModalSub">—</div>
+    <div class="instr-box" id="portalModalMsg">A new QR code was issued. The previous QR code no longer works.</div>
+    <div class="modal-actions">
+      <button class="modal-btn-close" id="portalCloseBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="dw">
+
+  <header class="app-top">
+    <div class="app-top-l">
+      <span class="app-top-brgy"><svg class="ic"><use href="#i-pin"/></svg>Barangay Sta. Fe, San Marcelino, Zambales</span>
+      <span class="fb-status fb-offline" id="fbStatus"><span class="fb-dot"></span><span id="fbStatusTxt">Connecting...</span></span>
+    </div>
+    <div class="app-user"><span class="avatar" id="userAvatar">A</span><div><b id="userName">Admin</b><small id="userRole">Barangay Staff</small></div></div>
+  </header>
+
+  <!-- ══ DASHBOARD ══ -->
+  <section class="ds active" id="sec-dashboard">
+    <h2 class="sti">Admin Dashboard</h2>
+    <p class="ssu" id="dashSubtitle">Loading...</p>
+
+    <div class="db-banner" id="dbErrorBanner"></div>
+
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+      <label class="fl2" for="dashEventSel" style="margin:0;">Distribution event:</label>
+      <select class="dash-input" id="dashEventSel" style="max-width:340px;height:38px;"><option value="">No distribution event yet</option></select>
+    </div>
+
+    <div id="lowStockAlert"></div>
+
+    <div id="pendingApprovalAlert">
+      <span class="pa-icon">⏳</span>
+      <div class="pa-text">
+        <div class="pa-title">Residents Pending Approval</div>
+        <div class="pa-sub">Click here to review and approve residents</div>
+      </div>
+      <span class="pa-badge pa-count">0</span>
+      <span style="color:#996600;font-weight:800;">→</span>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi g"><div class="kc"><svg class="ic ic-lg"><use href="#i-users"/></svg></div><div><div class="kn" id="statTotal">0</div><div class="kl">Total Households</div></div></div>
+      <div class="kpi b"><div class="kc"><svg class="ic ic-lg"><use href="#i-users"/></svg></div><div><div class="kn" id="statMembers">0</div><div class="kl">Total Beneficiaries</div></div></div>
+      <div class="kpi o"><div class="kc"><svg class="ic ic-lg"><use href="#i-box"/></svg></div><div><div class="kn" id="statInvItems">0</div><div class="kl">Inventory Items</div></div></div>
+      <div class="kpi g"><div class="kc"><svg class="ic ic-lg"><use href="#i-check"/></svg></div><div><div class="kn" id="statDist">0</div><div class="kl">Claims Processed</div></div></div>
+    </div>
+    <div class="kpis k3">
+      <div class="kpi o"><div class="kc"><svg class="ic ic-lg"><use href="#i-clock"/></svg></div><div><div class="kn" id="statPend">0</div><div class="kl">Pending</div></div></div>
+      <div class="kpi p"><div class="kc"><svg class="ic ic-lg"><use href="#i-file"/></svg></div><div><div class="kn" id="statElig">0</div><div class="kl">Eligible</div></div></div>
+      <div class="kpi b"><div class="kc"><svg class="ic ic-lg"><use href="#i-shield"/></svg></div><div><div class="kn" id="statIdVerified">0</div><div class="kl">IDs Verified</div></div></div>
+    </div>
+
+    <div class="pn" id="purokPanel" style="margin-bottom:16px;">
+      <div class="ph"><span class="ptit">Resident Population by Purok</span><span class="pb" id="purokTotalBadge">0 residents</span></div>
+      <div id="purokNotice" class="note-warn" hidden></div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Purok</th><th>Registered Residents</th><th>Household Members</th><th style="min-width:140px;">Share</th></tr></thead>
+          <tbody id="purokTbody"><tr class="es"><td colspan="4">No residents registered yet.</td></tr></tbody>
+          <tfoot><tr class="purok-total"><td>Total registered</td><td id="purokTotal">0</td><td id="purokMembers">0</td><td></td></tr></tfoot>
+        </table>
+      </div>
+      <div style="padding:8px 16px 12px;font-size:.68rem;color:var(--text-muted);font-weight:600;">Counts come straight from the resident records and update automatically. Each registered resident record is one household; members = declared family size.</div>
+    </div>
+
+    <div class="prc">
+      <div class="prl" id="progressLabel">Distribution Progress</div>
+      <div class="prt"><div class="prf" id="progressBar"></div></div>
+      <div class="prp" id="progressPct">0%</div>
+    </div>
+
+    <div class="grid-2">
+    <div class="pn" id="upcomingEventsPanel">
+      <div class="ph"><span class="ptit">Upcoming Events</span><span class="pb" id="upcomingBadge">0 events</span></div>
+      <div id="upcomingEventsList" style="padding:10px 16px;"></div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Distribution Overview</span><span class="pb">Last 7 days</span></div>
+      <div class="chart" id="distChart"><div class="chart-empty">No distributions recorded yet.</div></div>
+    </div>
+    </div>
+
+    <div class="pn">
+      <div class="ph"><span class="ptit">Recent Activities</span><span class="pb" id="recentBadge">0 scans</span></div>
+      <div class="tw">
+        <table><thead><tr><th>#</th><th>Name</th><th>Address</th><th>Family</th><th>Scanned By</th><th>Date &amp; Time</th><th>Result</th></tr></thead>
+        <tbody id="recentTbody"><tr class="es"><td colspan="7">No recent scans.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ RESIDENTS (with ID verification column & online submission queue) ══ -->
+  <section class="ds" id="sec-residents">
+    <h2 class="sti">Beneficiaries</h2>
+    <p class="ssu">Approve residents and verify their submitted IDs</p>
+
+    <div style="background:#e8f5e0;border:1.5px solid #c8e8a0;border-radius:12px;padding:13px 17px;margin-bottom:14px;font-size:.78rem;color:var(--g2);line-height:1.7;">
+      <strong>Flow:</strong> Resident registers → submits ID photo online or presents in person → <strong>Admin reviews &amp; verifies ID</strong> → <strong>Admin approves</strong> → Eligible → Staff scans QR during event
+    </div>
+
+    <!-- ══ DEDICATED QUEUE: RESIDENTS ID VERIFICATION ══ -->
+    <div class="pn" data-admin-only style="margin-bottom:14px;border:1.5px solid #d4eeff;">
+      <div class="ph" style="background:#f0f8ff;">
+        <div>
+          <span class="ptit" style="color:#1a5276;">Residents ID Verification</span>
+          <span style="font-size:.72rem;color:var(--text-muted);margin-left:8px;">Online Photo Submissions</span>
+        </div>
+        <span class="pb" id="idVerifyBadge" style="background:#d4eeff;color:#1a6aaa;">0 pending</span>
+      </div>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Name / Purok</th>
+              <th>Category</th>
+              <th>ID Type</th>
+              <th>Photo Preview</th>
+              <th>Submitted</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="idVerifyTbody">
+            <tr class="es"><td colspan="8">No pending ID photo submissions.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Approve All -->
+    <div data-admin-only style="background:#fff;border:1.5px solid #d8ecb8;border-radius:12px;padding:13px 18px;margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span style="font-size:.75rem;font-weight:800;color:var(--g2);">Approve pending:</span>
+      <select id="bulkApproveMode" class="dash-input" style="height:36px;max-width:200px;">
+        <option value="all">All pending residents</option>
+        <option value="vulnerable">All Vulnerable</option>
+        <option value="indigent">Indigent / 4Ps</option>
+        <option value="pwd">PWD</option>
+        <option value="senior">Senior Citizens</option>
+        <option value="disaster">Disaster-Affected</option>
+      </select>
+      <button class="tbn mk" id="bulkApproveBtn" style="height:36px;padding:0 18px;font-size:.75rem;letter-spacing:.6px;">APPROVE ALL</button>
+    </div>
+
+    <div class="pn">
+      <div class="ph"><span class="ptit">Household List</span><span class="pb" id="resBadge">0 total</span></div>
+      <div class="sbr">
+        <div class="sw"><span class="si">🔍</span><input type="text" class="sf" id="resSearch" placeholder="Search by name, address, purok, contact..."/></div>
+        <select class="dash-input" id="resPurokFilter" aria-label="Filter by purok" style="width:auto;min-width:150px;height:40px;"><option value="all">All Puroks</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select>
+      </div>
+      <div style="padding:8px 20px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1.5px solid #edf5e0;">
+        <button class="tbn mk" id="filterAll" style="background:var(--g4);color:#fff;">All</button>
+        <button class="tbn mk" id="filterPend">Pending Dist.</button>
+        <button class="tbn mk" id="filterDist">Distributed</button>
+        <button class="tbn mk" id="filterElig">✅ Eligible</button>
+        <button class="tbn mk" id="filterInelig" style="background:#fef3d8;color:#a06010;">⏳ Not Eligible</button>
+        <button class="tbn mk" id="filterNoId" style="background:#ffe8e8;color:#cc2200;">🪪 No ID Verified</button>
+        <button class="tbn mk" id="filterIndig">Indigent</button>
+        <button class="tbn mk" id="filterPWD">PWD</button>
+        <button class="tbn mk" id="filterSenior">Senior</button>
+      </div>
+      <div class="tw">
+        <table><thead><tr><th>#</th><th>Name / Purok</th><th>Family</th><th>Category</th><th>🪪 ID</th><th>Eligibility</th><th>This Event</th><th>Contact</th><th>Registered</th><th>Actions</th></tr></thead>
+        <tbody id="resTbody"><tr class="es"><td colspan="10">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ SCANNER ══ -->
+  <section class="ds" id="sec-scanner">
+    <h2 class="sti">QR Scanner</h2>
+    <p class="ssu">Only <strong>approved &amp; eligible</strong> residents can claim, <strong>once per event</strong></p>
+    <div class="pn" style="margin-bottom:12px;">
+      <div class="ph"><span class="ptit">🎁 Distribution Event</span><span class="pb" id="selItemsBadge">0 items</span></div>
+      <div style="padding:12px 18px;">
+        <select class="dash-input" id="scanEventSel" style="margin-bottom:10px;"><option value="">No ongoing distribution event</option></select>
+        <div id="invCheckboxes"><p style="font-size:.78rem;color:var(--text-muted);font-style:italic;">Select an ongoing distribution event. Each household receives the items listed for that event, once.</p></div>
+      </div>
+    </div>
+    <div class="sp">
+      <div id="qr-reader"></div>
+      <div class="sbs">
+        <button class="sb st" id="startBtn">▶ Start Camera</button>
+        <button class="sb sp2" id="stopBtn" style="display:none;">⏹ Stop Camera</button>
+      </div>
+      <div class="sr2" id="scRes"></div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Scanned This Session</span><span class="pb" id="sessionBadge">0 scans</span></div>
+      <div class="tw">
+        <table><thead><tr><th>#</th><th>Name</th><th>Address</th><th>Items Given</th><th>Result</th><th>Time</th></tr></thead>
+        <tbody id="scanTbody"><tr class="es"><td colspan="6">No scans yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ INVENTORY ══ -->
+  <section class="ds" id="sec-inventory">
+    <h2 class="sti">Inventory</h2>
+    <p class="ssu">Monitor and manage available relief goods</p>
+    <div class="pn" data-admin-only style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Add Relief Item</span></div>
+      <div style="padding:16px 20px;display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div><label class="fl2">Item Name</label><input class="dash-input" type="text" id="invName" placeholder="e.g. Rice"/></div>
+        <div><label class="fl2">Category</label><select class="dash-input" id="invCat"><option value="food">Food</option><option value="non-food">Non-Food</option><option value="medicine">Medicine</option><option value="clothing">Clothing</option><option value="other">Other</option></select></div>
+        <div><label class="fl2">Quantity</label><input class="dash-input" type="number" id="invQty" min="1" value="100"/></div>
+        <div><label class="fl2">Unit</label><select class="dash-input" id="invUnit"><option value="pack">Pack</option><option value="kg">Kilogram (kg)</option><option value="sack">Sack</option><option value="box">Box</option><option value="piece">Piece</option><option value="bottle">Bottle</option><option value="liter">Liter</option></select></div>
+        <div style="grid-column:span 2;"><label class="fl2" for="invExpiry">Expiration Date <small style="font-weight:600;color:var(--text-muted);">(optional — for food &amp; medicine)</small></label><input class="dash-input" type="date" id="invExpiry"/></div>
+        <div style="grid-column:span 2;"><button class="bs" id="invAddBtn" style="margin-top:0;">+ Add to Inventory</button></div>
+      </div>
+    </div>
+
+    <!-- Stock Monitoring KPI -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:14px;">
+      <div class="sca" style="border-top-color:#16a085;">
+        <div class="sci" style="font-size:1rem;font-weight:700;color:#16a085;">[Total]</div>
+        <div class="scn" id="statInvTotal">0</div>
+        <div class="scl">Total Catalog Items</div>
+      </div>
+      <div class="sca" style="border-top-color:#e67e22;">
+        <div class="sci" style="font-size:1rem;font-weight:700;color:#e67e22;">[Low]</div>
+        <div class="scn" id="statInvLow">0</div>
+        <div class="scl">Low Stock (&le; 20%)</div>
+      </div>
+      <div class="sca" style="border-top-color:#f39c12;">
+        <div class="sci" style="font-size:1rem;font-weight:700;color:#f39c12;">[Soon]</div>
+        <div class="scn" id="statInvExpiring">0</div>
+        <div class="scl">Expiring Soon (&le; 30 days)</div>
+      </div>
+      <div class="sca" style="border-top-color:#e74c3c;">
+        <div class="sci" style="font-size:1rem;font-weight:700;color:#e74c3c;">[Expired]</div>
+        <div class="scn" id="statInvExpired">0</div>
+        <div class="scl">Expired</div>
+      </div>
+    </div>
+
+    <div class="pn">
+      <div class="ph"><span class="ptit">Current Stock Monitoring</span><span class="pb" id="invBadge">0 items</span></div>
+      <div style="padding:10px 16px;background:#f9fbf8;border-bottom:1px solid #e2ebd8;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span style="font-size:.72rem;font-weight:700;color:var(--text-muted);">Filter Stock:</span>
+        <button type="button" class="tbn mk active" id="invFilterAll" data-inv-filter="all">All Items</button>
+        <button type="button" class="tbn mk" id="invFilterLow" data-inv-filter="low">[Low] Low Stock</button>
+        <button type="button" class="tbn mk" id="invFilterExpiring" data-inv-filter="expiring">Expiring Soon</button>
+        <button type="button" class="tbn mk" id="invFilterExpired" data-inv-filter="expired">Expired</button>
+        <button type="button" class="tbn mk" id="invFilterGood" data-inv-filter="good">Good</button>
+      </div>
+      <div class="tw">
+        <table><thead><tr><th>#</th><th>Item</th><th>Category</th><th>Total</th><th>Remaining</th><th>Unit</th><th>Stock Level</th><th>Expiration</th><th>Actions</th></tr></thead>
+        <tbody id="invTbody"><tr class="es"><td colspan="9">No inventory items.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="pn" data-admin-only style="margin-top:14px;">
+      <div class="ph"><span class="ptit">Stock Movement History</span><span class="pb" id="movBadge">0</span></div>
+      <div class="tw"><table><thead><tr><th>When</th><th>Item</th><th>Type</th><th>Qty</th><th>Reference</th><th>By</th></tr></thead>
+        <tbody id="movTbody"><tr class="es"><td colspan="6">No movements yet.</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- ══ REVISION 3: EVENTS / ACTIVITIES ══ -->
+  <section class="ds" id="sec-events">
+    <h2 class="sti">Events &amp; Activities</h2>
+    <p class="ssu">Schedule and manage distribution events, meetings, and advisories</p>
+
+    <!-- Add Event Form -->
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Post New Event / Activity</span></div>
+      <div style="padding:16px 20px;display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div style="grid-column:span 2;"><label class="fl2">Event Title</label><input class="dash-input" type="text" id="evtTitle" placeholder="e.g. Relief Distribution Day — Purok 3"/></div>
+        <div><label class="fl2">Category</label>
+          <select class="dash-input" id="evtCat">
+            <option value="distribution">[Distribution] Relief Distribution</option>
+            <option value="meeting">[Meeting] Barangay Meeting</option>
+            <option value="advisory">[Advisory] Advisory / Notice</option>
+            <option value="other">[Other] Other Activity</option>
+          </select>
+        </div>
+        <div><label class="fl2">Location</label><input class="dash-input" type="text" id="evtLocation" placeholder="e.g. Barangay Hall, Purok 3"/></div>
+        <div>
+          <label class="fl2">Target Beneficiary Groups (Select 1 or more)</label>
+          <input type="hidden" id="evtTargetGroup" value="all"/>
+          <div id="evtTargetGroupsWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;cursor:pointer;font-weight:700;margin-bottom:4px;color:var(--g3);">
+              <input type="checkbox" name="evtTargetGroupCheck" value="all" checked/> [All] All Registered Residents
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetGroupCheck" value="senior" checked/> Senior Citizens
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetGroupCheck" value="indigent" checked/> Indigent / 4Ps Beneficiaries
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetGroupCheck" value="pwd" checked/> Persons with Disabilities (PWD)
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetGroupCheck" value="disaster" checked/> Disaster-Affected Families
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetGroupCheck" value="none" checked/> Regular / Non-vulnerable Households
+            </label>
+          </div>
+        </div>
+        <div>
+          <label class="fl2">Target Purok (Select 1 or more)</label>
+          <input type="hidden" id="evtTargetPurok" value="all"/>
+          <div id="evtTargetPuroksWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;cursor:pointer;font-weight:700;margin-bottom:4px;color:var(--g3);">
+              <input type="checkbox" name="evtTargetPurokCheck" value="all" checked/> [All] All Puroks (1–5)
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetPurokCheck" value="Purok 1" checked/> Purok 1
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetPurokCheck" value="Purok 2" checked/> Purok 2
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetPurokCheck" value="Purok 3" checked/> Purok 3
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetPurokCheck" value="Purok 4" checked/> Purok 4
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.76rem;cursor:pointer;margin-bottom:3px;">
+              <input type="checkbox" name="evtTargetPurokCheck" value="Purok 5" checked/> Purok 5
+            </label>
+          </div>
+        </div>
+        <div>
+          <label class="fl2">Date</label>
+          <input class="dash-input" type="date" id="evtDate"/>
+        </div>
+        <div>
+          <label class="fl2">Time</label>
+          <input class="dash-input" type="time" id="evtTime"/>
+        </div>
+        <div id="evtItemsWrap" style="grid-column:span 2;">
+          <label class="fl2">Items given to each household (leave 0 to exclude)</label>
+          <div id="evtItemsList" class="evt-items-grid"><span style="grid-column:span 2;font-weight:600;font-style:italic;color:var(--text-muted);">Add inventory items first.</span></div>
+        </div>
+        <div style="grid-column:span 2;"><label class="fl2">Description</label><textarea class="dash-input" id="evtDesc" rows="2" placeholder="Details about this event..." style="resize:vertical;height:70px;line-height:1.5;"></textarea></div>
+        <div style="grid-column:span 2;"><button class="bs" id="evtAddBtn" style="margin-top:0;">Post Event</button></div>
+      </div>
+    </div>
+
+    <!-- Events List -->
+    <div class="pn">
+      <div class="ph">
+        <span class="ptit">Scheduled Events</span>
+        <span class="pb" id="evtBadge">0 events</span>
+      </div>
+      <div style="padding:8px 20px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1.5px solid #edf5e0;">
+        <button class="tbn mk" id="evtFilterAll"  style="background:var(--g4);color:#fff;">All</button>
+        <button class="tbn mk" id="evtFilterUp">Upcoming</button>
+        <button class="tbn mk" id="evtFilterDone">Completed</button>
+      </div>
+      <div id="evtList" style="padding:16px 20px;"></div>
+    </div>
+  </section>
+
+  <!-- ══ ANNOUNCEMENTS ══ -->
+  <section class="ds" id="sec-announcements">
+    <h2 class="sti">Announcements</h2>
+    <p class="ssu">Post official updates, schedules, and advisories</p>
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">New Announcement</span></div>
+      <div style="padding:16px 20px;">
+        <div style="margin-bottom:10px;"><label class="fl2">Title</label><input class="dash-input" type="text" id="annTitle" placeholder="e.g. Relief Distribution Schedule"/></div>
+        <div style="margin-bottom:10px;"><label class="fl2">Category</label><select class="dash-input" id="annCat"><option value="general">General</option><option value="schedule">Schedule</option><option value="advisory">Advisory</option><option value="eligibility">Eligibility Update</option></select></div>
+        <div style="margin-bottom:10px;"><label class="fl2">Message</label><textarea class="dash-input" id="annBody" rows="3" placeholder="Write your announcement here..." style="resize:vertical;height:80px;line-height:1.5;"></textarea></div>
+        <div style="margin-bottom:12px;">
+          <label class="fl2">Picture / Photo (Optional)</label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label class="tbn mk" style="padding:6px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;background:#e8f5e0;border:1.5px solid #b8dfa8;border-radius:8px;">
+              <span>Attach Picture</span>
+              <input type="file" id="annImageInput" accept="image/*" style="display:none;"/>
+            </label>
+            <span id="annImageName" style="font-size:.72rem;color:var(--text-muted);font-style:italic;">No picture attached</span>
+            <button type="button" id="annImageRemoveBtn" class="tbn dl" style="display:none;padding:4px 10px;">Remove</button>
+          </div>
+          <div id="annImagePreviewWrap" style="display:none;margin-top:8px;">
+            <img id="annImagePreview" src="" alt="Announcement Preview" style="max-height:120px;max-width:220px;border-radius:6px;border:1px solid #c8e8a0;object-fit:cover;display:block;"/>
+          </div>
+        </div>
+        <button class="bs" id="annPostBtn" style="margin-top:0;">Post Announcement</button>
+      </div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Posted Announcements</span><span class="pb" id="annBadge">0 posts</span></div>
+      <div id="annListDash" style="padding:6px 0;"></div>
+    </div>
+  </section>
+
+  <!-- ══ REVISION 4: AI INSIGHTS ══ -->
+  <section class="ds" id="sec-ai">
+    <h2 class="sti">Analytics</h2>
+    <p class="ssu">Automatic analysis computed from your real distribution data (no data leaves this system)</p>
+
+    <!-- Quick insight chips -->
+    <div class="insight-chips" id="insightChips">
+      <button class="insight-chip" data-prompt="overview">📊 Distribution Overview</button>
+      <button class="insight-chip" data-prompt="recommend">💡 Recommendations</button>
+      <button class="insight-chip" data-prompt="risk">⚠️ At-Risk Households</button>
+      <button class="insight-chip" data-prompt="inventory">📦 Inventory Analysis</button>
+      <button class="insight-chip" data-prompt="progress">📈 Progress Report</button>
+      <button class="insight-chip" data-prompt="equity">⚖️ Equity & Fairness</button>
+    </div>
+
+    <!-- Main AI Response Card -->
+    <div class="ai-card">
+      <div class="ai-card-header">
+        <div class="ai-icon-wrap">📈</div>
+        <div>
+          <div class="ai-card-title" id="aiCardTitle">Distribution insights</div>
+          <div class="ai-card-sub">Click a topic above</div>
+        </div>
+      </div>
+      <div class="ai-response" id="aiResponse">
+        Select a topic above to see an analysis of your current data.
+      </div>
+    </div>
+
+    <!-- Analytics Summary Cards -->
+    <div class="sr" style="margin-bottom:14px;">
+      <div class="ai-card" style="margin-bottom:0;">
+        <div class="ai-card-header" style="margin-bottom:8px;">
+          <div class="ai-icon-wrap" style="width:32px;height:32px;font-size:.8rem;">📊</div>
+          <div class="ai-card-title" style="font-size:.82rem;">Coverage Rate</div>
+        </div>
+        <div style="font-size:2rem;font-weight:900;color:var(--g2);" id="aiCoverageRate">—</div>
+        <div style="font-size:.72rem;color:var(--text-muted);margin-top:3px;" id="aiCoverageDesc">of eligible households served</div>
+      </div>
+      <div class="ai-card" style="margin-bottom:0;">
+        <div class="ai-card-header" style="margin-bottom:8px;">
+          <div class="ai-icon-wrap" style="width:32px;height:32px;font-size:.8rem;">👨‍👩‍👧‍👦</div>
+          <div class="ai-card-title" style="font-size:.82rem;">Avg. Family Size</div>
+        </div>
+        <div style="font-size:2rem;font-weight:900;color:var(--g2);" id="aiAvgFamily">—</div>
+        <div style="font-size:.72rem;color:var(--text-muted);margin-top:3px;">members per household</div>
+      </div>
+      <div class="ai-card" style="margin-bottom:0;">
+        <div class="ai-card-header" style="margin-bottom:8px;">
+          <div class="ai-icon-wrap" style="width:32px;height:32px;font-size:.8rem;">🏆</div>
+          <div class="ai-card-title" style="font-size:.82rem;">Top Category</div>
+        </div>
+        <div style="font-size:1.3rem;font-weight:900;color:var(--g2);line-height:1.2;" id="aiTopCategory">—</div>
+        <div style="font-size:.72rem;color:var(--text-muted);margin-top:3px;" id="aiTopCategoryCount">largest group</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ REPORTS ══ -->
+  <section class="ds" id="sec-reports">
+    <h2 class="sti">Reports &amp; Transparency</h2>
+    <p class="ssu">Generate reports on relief allocation and beneficiaries served</p>
+    <div class="er" data-admin-only>
+      <button class="eb csv" id="exportCSV">⬇️ Export Residents CSV</button>
+      <button class="eb jsn" id="exportJSON">⬇️ Export Full JSON</button>
+      <button class="eb jsn" id="exportLog">⬇️ Export Scan Log CSV</button>
+    </div>
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Results by Distribution Event</span></div>
+      <div class="tw"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>Households served</th><th>Items given</th></tr></thead>
+        <tbody id="eventSummaryTbody"><tr class="es"><td colspan="5">Loading...</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="pn" data-admin-only style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Stock reserved but not claimed</span><span class="pb" id="orphanBadge">0</span></div>
+      <div class="tw"><table><thead><tr><th>Item</th><th>Qty</th><th>Reference</th><th>Age</th><th>Action</th></tr></thead>
+        <tbody id="orphanTbody"><tr class="es"><td colspan="5">None. Stock and claims are consistent.</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="pn" data-sysadmin-only style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Legacy data</span></div>
+      <div style="padding:14px 20px;font-size:.78rem;color:var(--text-mid);line-height:1.6;">
+        Households marked "distributed" by the old system can be imported once as a read-only event, so your history appears in the new per-event reports. Nothing is deleted or changed.
+        <div style="margin-top:10px;"><button class="tbn mk" id="importLegacyBtn" style="height:36px;padding:0 16px;">⤵ Import legacy distributions</button></div>
+      </div>
+    </div>
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Distribution Summary by Category</span></div>
+      <div class="tw"><table><thead><tr><th>Category</th><th>Total</th><th>Eligible</th><th>Served (selected event)</th><th>Pending</th><th>Coverage %</th></tr></thead>
+        <tbody id="summaryTbody"><tr class="es"><td colspan="6">Loading...</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Full Scan Log</span><span class="pb" id="logBadge">0 entries</span></div>
+      <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Address</th><th>Family</th><th>Items Given</th><th>Scanned By</th><th>Result</th><th>Date &amp; Time</th></tr></thead>
+        <tbody id="logTbody"><tr class="es"><td colspan="8">Loading...</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- ══ ELIGIBILITY CRITERIA ══ -->
+  <section class="ds" id="sec-eligibility">
+    <h2 class="sti">Eligibility Criteria</h2>
+    <p class="ssu">Define criteria for auto-recompute (does not override manual approvals)</p>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Criteria Settings</span></div>
+      <div style="padding:20px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;">
+          <label class="criteria-toggle"><input type="checkbox" id="critIndigent" checked/><span>✅ Include Indigent / 4Ps</span></label>
+          <label class="criteria-toggle"><input type="checkbox" id="critPWD" checked/><span>✅ Include PWD</span></label>
+          <label class="criteria-toggle"><input type="checkbox" id="critSenior" checked/><span>✅ Include Senior Citizens</span></label>
+          <label class="criteria-toggle"><input type="checkbox" id="critDisaster" checked/><span>✅ Include Disaster-Affected</span></label>
+          <!-- Revision 2 option -->
+          <label class="criteria-toggle" style="grid-column:span 2;border-color:#f0c040;background:#fef9e7;">
+            <input type="checkbox" id="critRequireId"/>
+            <span>🪪 Require ID Verification before approval</span>
+          </label>
+        </div>
+        <div style="margin-bottom:14px;"><label class="fl2">Minimum Family Size (0 = disabled)</label><input class="dash-input" type="number" id="critFsize" min="0" max="20" value="0" style="max-width:120px;"/></div>
+        <div style="margin-bottom:16px;"><label class="fl2">Notes / Policy Description</label><textarea class="dash-input" id="critNotes" rows="2" style="resize:vertical;"></textarea></div>
+        <div style="display:flex;gap:10px;">
+          <button class="bs" id="saveCriteriaBtn" style="max-width:200px;height:42px;font-size:.75rem;">💾 Save Criteria</button>
+          <button class="bs" id="recomputeBtn" style="max-width:280px;height:42px;font-size:.75rem;background:linear-gradient(135deg,#2980b9,#1a5276);">🔄 Auto-Recompute Unreviewed</button>
+        </div>
+        <div id="criteriaMsg" style="margin-top:10px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ USERS ══ -->
+  <section class="ds" id="sec-users">
+    <h2 class="sti">User Management</h2>
+    <p class="ssu">Role-Based Access Control — approve new staff and set their role</p>
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Pending Access Requests</span><span class="pb" id="reqBadge">0 requests</span></div>
+      <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Username</th><th>Requested</th><th>Approve as</th><th>Actions</th></tr></thead>
+        <tbody id="reqTbody"><tr class="es"><td colspan="6">No pending requests.</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">All Staff Accounts</span><span class="pb" id="usersBadge">0 accounts</span></div>
+      <div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>Username</th><th>Role</th><th>Created</th><th>Actions</th></tr></thead>
+        <tbody id="usersTbody"><tr class="es"><td colspan="6">Loading...</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- ══ AUDIT TRAIL ══ -->
+  <section class="ds" id="sec-insights">
+    <h2 class="sti">AI Insights</h2>
+    <p class="ssu">Verified database statistics, automatic checks and AI observations — turned into reports for barangay officials. No personal information is used or shown.</p>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+      <div class="ai-gw" id="aiGateway" style="flex:1;margin-bottom:0;"></div>
+      <button class="bsec" id="aiConfigKeyBtn" type="button" style="padding:8px 16px;font-size:.78rem;font-weight:700;border-radius:6px;cursor:pointer;background:#2d5a27;color:#fff;border:1px solid #2d5a27;white-space:nowrap;">Configure AI Key</button>
+    </div>
+    <div class="ai-cards" id="aiSnapshot"></div>
+    <div class="grid-2">
+      <div class="pn"><div class="ph"><span class="ptit">Beneficiaries per Purok</span><span class="pb">live</span></div><div class="rp-bars" id="aiPurokBars" style="padding:14px 18px;"></div></div>
+      <div class="pn"><div class="ph"><span class="ptit">Automatic checks</span><span class="pb">rule-based</span></div><ul class="rp-list" id="aiChecks" style="padding:12px 18px;margin:0;"></ul></div>
+    </div>
+    <div class="pn">
+      <div class="ph"><span class="ptit">Generate a report</span></div>
+      <div style="padding:16px;display:grid;grid-template-columns:minmax(200px,320px) 1fr;gap:12px;align-items:end;">
+        <div><label class="fl2" for="aiType">Report type</label>
+          <select class="dash-input" id="aiType">
+            <option value="beneficiary">Beneficiary Summary Report</option>
+            <option value="inventory">Inventory Status Report</option>
+            <option value="distribution">Relief Distribution Report</option>
+            <option value="purok">Purok Distribution Report</option>
+            <option value="overall" selected>Overall System Performance Report</option>
+          </select></div>
+        <div id="aiTypeNote" style="font-size:.78rem;color:var(--text-muted);font-weight:600;line-height:1.5;"></div>
+        <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+          <button class="bs" id="aiGenBtn" style="margin:0;width:auto;padding:0 28px;">Generate AI Report</button>
+          <span class="ai-status" id="aiStatus" role="status"></span>
+        </div>
+      </div>
+    </div>
+    <div id="aiReportWrap" hidden>
+      <div class="ai-toolbar"><button type="button" class="tbn mk" id="aiPrintBtn">Print report</button><button type="button" class="tbn mk" id="aiPdfBtn">Download PDF</button></div>
+      <article class="rp" id="aiReportView"></article>
+    </div>
+
+    <!-- Configure AI Key Modal -->
+    <div class="modal-overlay" id="aiKeyModal">
+      <div class="modal-box" style="max-width:500px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;border-bottom:1px solid var(--line);padding-bottom:8px;">
+          <h3 style="margin:0;font-size:1.05rem;color:#1e4a17;font-weight:800;">Configure Google Gemini AI Key</h3>
+          <button type="button" id="aiKeyModalClose" class="tbn" style="cursor:pointer;border:none;background:none;font-size:1.1rem;color:#555;">[X]</button>
+        </div>
+        <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5;">
+          Paste your free Google AI Studio API key below. It will be saved securely to your Firebase database under system settings so all administrators across all devices can generate live AI reports.
+        </p>
+        <div class="fg" style="margin-bottom:14px;">
+          <label class="fl" for="geminiApiKeyInput">Google Gemini API Key</label>
+          <div class="fw">
+            <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." style="font-family:monospace;" />
+            <button class="tp" id="toggleAiKey" tabindex="-1" type="button">Show</button>
+          </div>
+          <div id="aiKeyHelp" style="font-size:.72rem;color:var(--text-pale);margin-top:4px;">Get a free key at aistudio.google.com/app/apikey (no credit card required).</div>
+        </div>
+        <div id="aiKeyStatusMsg" style="font-size:.8rem;margin-bottom:12px;display:none;"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button class="tbn" id="aiKeyClearBtn" type="button" style="background:#fce8e6;color:#c5221f;border:1px solid #fad2cf;padding:8px 14px;border-radius:6px;font-size:.8rem;cursor:pointer;">Clear Key</button>
+          <button class="bs" id="aiKeySaveBtn" type="button" style="width:auto;margin:0;padding:8px 20px;font-size:.8rem;cursor:pointer;">Save and Connect</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="ds" id="sec-audit">
+    <h2 class="sti">Activity Log</h2>
+    <p class="ssu">All system transactions — registrations, approvals, distributions, ID verifications, events</p>
+    <div class="pn">
+      <div class="ph"><span class="ptit">System Log</span><span class="pb" id="auditBadge">0 entries</span></div>
+      <div class="tw"><table><thead><tr><th>#</th><th>Action</th><th>Type</th><th>Label</th><th>Performed By</th><th>Timestamp</th></tr></thead>
+        <tbody id="auditTbody"><tr class="es"><td colspan="6">Loading...</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+</div>
+
+<div class="loading-overlay" id="loadingOverlay" style="display:none;">
+  <div class="spinner"></div><div class="loading-txt" id="loadingTxt">Loading...</div>
+</div>
+
+<!-- Firebase SDK (compat v10.12) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
+<script src="js/vendor/html5-qrcode.min.js"></script>
+<script src="js/report-stats.js"></script>
+<script src="js/report-pdf.js"></script>
+<script src="js/firebase.js"></script>
+<script src="js/dashboard.js"></script>
+<script src="js/ai-insights.js"></script>
+</body>
+</html>

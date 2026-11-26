@@ -1,0 +1,10 @@
+{
+  "name": "relieftrack-tests",
+  "private": true,
+  "scripts": {
+    "test": "node logic.test.js && node pages.test.js && node ai.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^24.0.0"
+  }
+}

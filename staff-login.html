@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>ReliefTrack — Staff Login</title>
+  <link rel="stylesheet" href="css/style.css"/>
+</head>
+<body class="auth">
+<div class="pg"><div class="o1 orb"></div><div class="o2 orb"></div><div class="o3 orb"></div></div>
+
+<div class="pw">
+  <div class="aw">
+    <a class="bl2" id="backBtn">← Back to Home</a>
+    <div class="ac">
+      <div class="ah">
+        <img src="barangay-logo.jpeg" alt="Barangay Sta. Fe" class="card-logo"/>
+        <div class="alo"><span class="rl">Relief</span><span class="rt">Track</span></div>
+        <h2 class="atit">Staff Portal</h2>
+        <p class="asub">Admin &amp; Staff Access Only</p>
+      </div>
+
+      <div class="tsw">
+        <button class="tb active" id="tabLogin">🔑 Log In</button>
+        <button class="tb" id="tabSignup">✨ Request Access</button>
+      </div>
+
+      <div id="fLogin">
+        <div id="lErr" class="em"></div>
+        <div class="fg">
+          <label class="fl" for="lU">Username</label>
+          <div class="fw"><span class="fi">👤</span><input type="text" id="lU" placeholder="Enter username" autocomplete="username" autocapitalize="none"/></div>
+        </div>
+        <div class="fg">
+          <label class="fl" for="lP">Password</label>
+          <div class="fw"><span class="fi">🔒</span><input type="password" id="lP" placeholder="Enter password" autocomplete="current-password"/>
+          <button class="tp" id="toggleLP" tabindex="-1" type="button">👁️</button></div>
+        </div>
+        <button class="bs" id="lBtn">Log In →</button>
+        <p class="ht">New staff? Use "Request Access". A system administrator must approve your account.</p>
+      </div>
+
+      <div id="fSignup" style="display:none;">
+        <div id="sErr" class="em"></div>
+        <div id="sSuc" class="sm"></div>
+        <div class="fg">
+          <label class="fl" for="sN">Full Name</label>
+          <div class="fw"><span class="fi">👤</span><input type="text" id="sN" placeholder="Your full name" maxlength="80"/></div>
+        </div>
+        <div class="fg">
+          <label class="fl" for="sU">Username</label>
+          <div class="fw"><span class="fi">🏷️</span><input type="text" id="sU" placeholder="Choose a username (letters, numbers)" autocomplete="off" autocapitalize="none" maxlength="30"/></div>
+        </div>
+        <div class="fg">
+          <label class="fl" for="sP">Password</label>
+          <div class="fw"><span class="fi">🔒</span><input type="password" id="sP" placeholder="At least 8 characters" autocomplete="new-password"/>
+          <button class="tp" id="toggleSP" tabindex="-1" type="button">👁️</button></div>
+        </div>
+        <div class="fg">
+          <label class="fl" for="sP2">Confirm Password</label>
+          <div class="fw"><span class="fi">🔒</span><input type="password" id="sP2" placeholder="Repeat password" autocomplete="new-password"/>
+          <button class="tp" id="toggleSP2" tabindex="-1" type="button">👁️</button></div>
+        </div>
+        <div class="fg">
+          <label class="fl" for="sRole">Requested Role</label>
+          <div class="fw"><span class="fi">🎭</span>
+            <select id="sRole" class="fw-select">
+              <option value="staff">Staff / Relief Distributor</option>
+              <option value="admin">Barangay Administrator</option>
+            </select>
+          </div>
+        </div>
+        <button class="bs" id="sBtn">Create Account →</button>
+        <p class="ht">The final role is decided by the system administrator.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="loading-overlay" id="loadingOverlay" style="display:none;">
+  <div class="spinner"></div><div class="loading-txt">Please wait...</div>
+</div>
+
+<!-- Firebase SDK (compat v10.12) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script src="js/firebase.js"></script>
+<script src="js/staff-login.js"></script>
+</body>
+</html>

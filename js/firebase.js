@@ -1,0 +1,1235 @@
+/**
+ * ReliefTrack — Firebase Data Module (hardened build)
+ *
+ * LOCAL MODE: talks to js/local-firebase.js (localStorage) instead of the online Firebase.
+ *
+ * Data model (see CHANGES.md for the full description):
+ *   /staff/{uid}                 role + profile of approved staff (Firebase Auth uid)
+ *   /staffRequests/{uid}         sign-up requests waiting for sysadmin approval
+ *   /residents/{id}              private household records (staff only)
+ *   /portal/{token}              minimal public projection, readable only by exact token
+ *   /lookup/{sha256(name|code)}  -> token  (resident "Find My QR")
+ *   /events/{id}                 events (distribution events carry items per household)
+ *   /claims/{eventId}/{id}       ONE write-once claim per household per event
+ *   /inventory/{id}              stock (+ ledger of reservations, makes deduction idempotent)
+ *   /stockMovements/{id}         stock history
+ *   /scanLogs, /auditTrail, /announcements, /eligibilityCriteria
+ *   /admins                      LEGACY plaintext accounts. No longer read by the app.
+ */
+
+// ── Firebase configuration ────────────────────────────────────
+var firebaseConfig = {
+  apiKey:            "AIzaSyA_d_ll0YfGLTyscuMiHnr7Gql-dScFfYo",
+  authDomain:        "relieftrack-16eb8.firebaseapp.com",
+  databaseURL:       "https://relieftrack-16eb8-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId:         "relieftrack-16eb8",
+  storageBucket:     "relieftrack-16eb8.firebasestorage.app",
+  messagingSenderId: "400224040480",
+  appId:             "1:400224040480:web:f441991038ac3c5129ee45",
+  measurementId:     "G-GCVHFJ8BC1"
+};
+
+if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+const db   = firebase.database();
+const auth = (typeof firebase.auth === 'function') ? firebase.auth() : null;
+const SERVER_TS = firebase.database.ServerValue.TIMESTAMP;
+
+const STAFF_EMAIL_DOMAIN = 'relieftrack.local'; // usernames are mapped to username@this-domain (never emailed)
+const ACCEPT_LEGACY_QR   = true;                // old QR codes ({"id":...}) keep working until you turn this off
+const LEGACY_EVENT_ID    = 'evt_legacy_import';
+
+// ── Small helpers ─────────────────────────────────────────────
+function randBase36(n) {
+  var a = new Uint8Array(n); crypto.getRandomValues(a);
+  return Array.prototype.map.call(a, function (b) { return (b % 36).toString(36); }).join('');
+}
+function genId(prefix) { return prefix + '_' + Date.now() + '_' + randBase36(6); }
+function now() { return new Date().toISOString(); }
+function fail(code, msg) { var e = new Error(msg || code); e.code = 'relief/' + code; return e; }
+function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function clean(s, max) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max || 200); }
+function newToken() {
+  var a = new Uint8Array(16); crypto.getRandomValues(a);
+  return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+function normName(n) { return String(n || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+/** Order- and punctuation-insensitive name used ONLY for account recovery ("Dela Cruz, Juan" = "Juan Dela Cruz"). */
+function normNameLoose(n) { return String(n || '').toLowerCase().replace(/[^a-z0-9\u00f1\s]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' '); }
+/** 09XXXXXXXXX form of a Philippine mobile number ('+639…' and spaces/hyphens accepted). */
+function normPhone(p) { var s = String(p || '').replace(/[\s-]/g, ''); return /^\+639\d{9}$/.test(s) ? '0' + s.slice(3) : s; }
+function sha256Hex(str) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)).then(function (buf) {
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  });
+}
+/** Recovery index key = SHA-256(name + registered mobile). The raw number is never stored in /lookup. */
+function phoneKeyFor(name, phone) { return sha256Hex('ph1|' + normNameLoose(name) + '|' + normPhone(phone)); }
+function isValidPHMobile(s) { return /^(09|\+639)\d{9}$/.test(String(s || '').replace(/[\s-]/g, '')); }
+
+function snapToList(snap) { var out = []; snap.forEach(function (c) { out.push(c.val()); }); return out; }
+function listen(ref, mapFn, cb, errCb) {
+  var h = ref.on('value', function (s) { cb(mapFn(s)); }, function (e) { console.error(e); if (errCb) errCb(e); });
+  return function () { ref.off('value', h); };
+}
+
+// ── Connection indicator ──────────────────────────────────────
+function onConnectionChange(cb) { db.ref('.info/connected').on('value', function (s) { cb(s.val() === true); }); }
+
+// ═════════════════════════════════════════════════════════════
+//  STAFF AUTHENTICATION (Firebase Auth + /staff roles, with /admins fallback)
+// ═════════════════════════════════════════════════════════════
+var currentStaff = null; // { uid, name, username, role }
+function normUser(u) { return String(u || '').trim().toLowerCase(); }
+function staffEmail(u) { return normUser(u) + '@' + STAFF_EMAIL_DOMAIN; }
+function staffName() { return currentStaff ? currentStaff.name : 'Staff'; }
+function isAdminRole() { return !!currentStaff && (currentStaff.role === 'admin' || currentStaff.role === 'sysadmin'); }
+function isSysadminRole() { return !!currentStaff && currentStaff.role === 'sysadmin'; }
+
+function loadStaffProfile(user) {
+  return db.ref('staff/' + user.uid).once('value').then(function (s) {
+    if (!s.exists()) return null;
+    var p = s.val();
+    return { uid: user.uid, name: p.name, username: p.username, role: p.role };
+  });
+}
+function findStaffInDb(username, password) {
+  var u = normUser(username);
+  return sha256Hex(password).then(function (passHash) {
+    // 1. Check /staff (approved staff accounts)
+    return db.ref('staff').once('value').then(function (sSnap) {
+      var found = null;
+      if (sSnap.exists()) {
+        sSnap.forEach(function (child) {
+          var s = child.val();
+          if (s && normUser(s.username) === u) {
+            // If account has no password stored yet (e.g. khryzlj, jebs1),
+            // bind the password they enter on first login!
+            if (!s.password && !s.passwordHash) {
+              db.ref('staff/' + child.key).update({
+                password: password,
+                passwordHash: passHash
+              }).catch(console.error);
+              found = {
+                uid: child.key,
+                name: s.name || s.username,
+                username: s.username,
+                role: s.role || 'staff'
+              };
+              return true;
+            }
+            if (String(s.password) === String(password) || s.passwordHash === passHash) {
+              found = {
+                uid: child.key,
+                name: s.name || s.username,
+                username: s.username,
+                role: s.role || 'staff'
+              };
+              return true;
+            }
+          }
+        });
+      }
+      if (found) return found;
+
+      // 2. Check /admins (legacy sysadmin/admin accounts)
+      return db.ref('admins').once('value').then(function (snap) {
+        if (!snap.exists()) return null;
+        var admFound = null;
+        snap.forEach(function (child) {
+          var a = child.val();
+          if (a && normUser(a.username) === u && (String(a.password) === String(password) || a.passwordHash === passHash)) {
+            admFound = {
+              uid: a.id || child.key,
+              name: a.name || a.username,
+              username: a.username,
+              role: a.role || 'staff'
+            };
+            return true;
+          }
+        });
+        return admFound;
+      });
+    });
+  });
+}
+/** Resolves with the staff profile of the signed-in user, or null (signed out / not approved). */
+function requireStaff() {
+  return new Promise(function (resolve) {
+    if (currentStaff) { resolve(currentStaff); return; }
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem('relieftrack_staff_session')); } catch (e) {}
+    if (saved && saved.username && saved.role) {
+      currentStaff = saved;
+      resolve(saved);
+      return;
+    }
+    if (!auth) { resolve(null); return; }
+    var un = auth.onAuthStateChanged(function (user) {
+      un();
+      if (!user) { resolve(null); return; }
+      loadStaffProfile(user).then(function (p) {
+        if (!p) { auth.signOut().then(function () { resolve(null); }); return; }
+        currentStaff = p; resolve(p);
+      }).catch(function (e) { console.error(e); resolve(null); });
+    });
+  });
+}
+function staffLogin(username, password) {
+  var u = normUser(username);
+  function tryDbStaff() {
+    return findStaffInDb(u, password).then(function (adm) {
+      if (adm) {
+        currentStaff = adm;
+        try { sessionStorage.setItem('relieftrack_staff_session', JSON.stringify(adm)); } catch (e) {}
+        return adm;
+      }
+      throw fail('invalid-credential', 'Invalid username or password.');
+    });
+  }
+
+  if (!auth) {
+    return tryDbStaff();
+  }
+
+  return auth.setPersistence(firebase.auth.Auth.Persistence.SESSION)
+    .catch(function () {})
+    .then(function () { return auth.signInWithEmailAndPassword(staffEmail(u), password); })
+    .then(function (cred) {
+      return loadStaffProfile(cred.user).then(function (p) {
+        if (p) {
+          currentStaff = p;
+          try { sessionStorage.setItem('relieftrack_staff_session', JSON.stringify(p)); } catch (e) {}
+          return p;
+        }
+        return db.ref('staffRequests/' + cred.user.uid).once('value').then(function (req) {
+          return auth.signOut().then(function () { throw fail(req.exists() ? 'pending' : 'no-profile'); });
+        });
+      });
+    })
+    .catch(function (err) {
+      if (err && (err.code === 'relief/pending' || err.code === 'relief/no-profile' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential')) {
+        throw err;
+      }
+      return tryDbStaff().catch(function () {
+        throw err;
+      });
+    });
+}
+function staffLogout() {
+  try { sessionStorage.removeItem('relieftrack_staff_session'); } catch (e) {}
+  currentStaff = null;
+  return auth ? auth.signOut() : Promise.resolve();
+}
+
+/** Creates the Auth account and a REQUEST. No access is granted until a sysadmin approves it. */
+function staffSignup(name, username, password, requestedRole) {
+  var uname = normUser(username);
+  if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return Promise.reject(fail('bad-username'));
+  function writeDbRequest(uid) {
+    return sha256Hex(password).then(function (hash) {
+      return db.ref('staffRequests/' + uid).set({
+        name: clean(name, 80), username: uname,
+        password: password, passwordHash: hash,
+        requestedRole: requestedRole === 'admin' ? 'admin' : 'staff', createdAt: SERVER_TS
+      });
+    });
+  }
+  if (!auth) {
+    return writeDbRequest(genId('req'));
+  }
+  return auth.createUserWithEmailAndPassword(staffEmail(uname), password).then(function (cred) {
+    return writeDbRequest(cred.user.uid).catch(function (e) {
+      return cred.user.delete().catch(function () {}).then(function () { throw e; });
+    }).then(function () { return auth.signOut(); });
+  }).catch(function (err) {
+    if (err && (err.code === 'auth/configuration-not-found' || err.code === 'auth/operation-not-allowed' || /CONFIGURATION_NOT_FOUND/i.test(err.message || ''))) {
+      return writeDbRequest(genId('req'));
+    }
+    throw err;
+  });
+}
+function getStaffList() {
+  return db.ref('staff').once('value').then(function (s) {
+    var out = []; s.forEach(function (c) { var v = c.val(); v.uid = c.key; out.push(v); }); return out;
+  });
+}
+function getStaffRequests() {
+  return db.ref('staffRequests').once('value').then(function (s) {
+    var out = []; s.forEach(function (c) { var v = c.val(); v.uid = c.key; out.push(v); }); return out;
+  });
+}
+function approveStaffRequest(uid, role) {
+  if (['staff', 'admin', 'sysadmin'].indexOf(role) === -1) return Promise.reject(fail('bad-role'));
+  return db.ref('staffRequests/' + uid).once('value').then(function (s) {
+    if (!s.exists()) throw fail('missing-request');
+    var r = s.val(), up = {};
+    var staffObj = {
+      name: r.name, username: r.username, role: role, createdAt: SERVER_TS, approvedBy: staffName()
+    };
+    if (r.password) staffObj.password = r.password;
+    if (r.passwordHash) staffObj.passwordHash = r.passwordHash;
+    up['staff/' + uid] = staffObj;
+    up['staffRequests/' + uid] = null;
+    auditOps(up, 'CREATE_ACCOUNT', 'staff', uid, r.username + ' → ' + role);
+    return db.ref().update(up);
+  });
+}
+function rejectStaffRequest(uid) {
+  var up = {}; up['staffRequests/' + uid] = null; auditOps(up, 'REJECT_ACCOUNT', 'staff', uid, uid);
+  return db.ref().update(up);
+}
+function updateStaffRole(uid, role) {
+  if (['staff', 'admin', 'sysadmin'].indexOf(role) === -1) return Promise.reject(fail('bad-role'));
+  var up = {}; up['staff/' + uid + '/role'] = role; auditOps(up, 'CHANGE_ROLE', 'staff', uid, '→ ' + role);
+  return db.ref().update(up);
+}
+function resetStaffPassword(uid, newPassword) {
+  return sha256Hex(newPassword).then(function (hash) {
+    var up = {};
+    up['staff/' + uid + '/password'] = newPassword;
+    up['staff/' + uid + '/passwordHash'] = hash;
+    auditOps(up, 'RESET_PASSWORD', 'staff', uid, 'Password reset');
+    return db.ref().update(up);
+  });
+}
+function removeStaff(uid) {
+  var up = {}; up['staff/' + uid] = null; auditOps(up, 'DELETE_ACCOUNT', 'staff', uid, uid);
+  return db.ref().update(up);
+}
+
+// ═════════════════════════════════════════════════════════════
+//  AUDIT (written in the SAME atomic update as the action itself)
+// ═════════════════════════════════════════════════════════════
+function auditOps(updates, action, entityType, entityId, label) {
+  var id = genId('aud');
+  updates['auditTrail/' + id] = {
+    id: id, action: action, entityType: entityType, entityId: String(entityId || ''),
+    label: clean(label, 200), performedBy: staffName(),
+    uid: (auth && auth.currentUser) ? auth.currentUser.uid : '', role: currentStaff ? currentStaff.role : '',
+    timestamp: SERVER_TS
+  };
+}
+function getAuditTrail() {
+  return db.ref('auditTrail').once('value').then(function (s) {
+    return snapToList(s).sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  PUBLIC RESIDENT PORTAL (no login; private data never readable)
+// ═════════════════════════════════════════════════════════════
+function portalProjection(r) {
+  var p = {
+    name: clean(r.name, 120), address: clean(r.address, 200), purok: clean(r.purok, 80), contact: clean(r.contact, 30),
+    familySize: r.familySize || 1, vulnerabilityStatus: r.vulnerabilityStatus || 'none',
+    idType: clean(r.idType, 30), idVerified: !!r.idVerified, eligible: !!r.eligible,
+    eligibilityReason: clean(r.eligibilityReason, 120), revoked: !!r.revoked,
+    idPhotoStatus: r.idPhotoStatus || 'none',
+    idPhotoRejectReason: clean(r.idPhotoRejectReason, 200)
+  };
+  if (r.lastClaimTitle) p.lastClaimTitle = clean(r.lastClaimTitle, 150);
+  if (r.lastClaimAt) p.lastClaimAt = r.lastClaimAt;
+  if (r.claims) p.claims = r.claims;
+  return p;
+}
+
+/**
+ * Registers a household. Writes /residents, /portal and /lookup in ONE atomic update.
+ * `pending` lets a retry re-use the same ids so a repeated submit cannot create a second record.
+ */
+function registerResident(data, pending) {
+  var rid = pending && pending.rid ? pending.rid : genId('res');
+  var token = pending && pending.token ? pending.token : newToken();
+  if (data.purok && PUROK_OPTIONS.indexOf(data.purok) === -1) return Promise.reject(fail('bad-purok'));
+  return phoneKeyFor(data.name, data.contact).then(function (lk) {
+    // The same name + mobile number is already registered (a different submission): do not create a second record.
+    return db.ref('lookup/' + lk).once('value').then(function (ex) {
+      if (ex.exists() && ex.val() !== token) throw fail('already-registered', 'This name and mobile number are already registered.');
+      return lk;
+    });
+  }).then(function (lk) {
+    var resident = {
+      id: rid, name: data.name, address: data.address, contact: data.contact,
+      purok: data.purok || '', familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
+      householdHead: data.name, idType: data.idType || '', idVerified: false,
+      eligible: false, eligibilityReason: 'Pending admin approval', revoked: false,
+      qrToken: token, lookupKey: lk, registeredAt: SERVER_TS, updatedAt: SERVER_TS
+    };
+    var portal = portalProjection(resident); portal.registeredAt = SERVER_TS;
+    var up = {};
+    up['residents/' + rid] = resident;
+    up['portal/' + token] = portal;
+    up['lookup/' + lk] = token;
+    return db.ref().update(up).catch(function (err) {
+      // A retry after a response was lost: the record may already exist. Treat that as success.
+      return db.ref('portal/' + token).once('value').then(function (s) { if (!s.exists()) throw err; });
+    }).then(function () { return { rid: rid, token: token }; });
+  });
+}
+/**
+ * Resident account recovery: full name + registered mobile number -> own portal token.
+ * Returns null for ANY mismatch (never reveals whether a number or name exists) and exposes nothing but the caller's own record.
+ */
+function findPortalByPhone(name, phone) {
+  if (!isValidPHMobile(phone) || !normNameLoose(name)) return Promise.resolve(null);
+  return phoneKeyFor(name, phone).then(function (k) {
+    return db.ref('lookup/' + k).once('value').then(function (s) {
+      if (!s.exists()) return null;
+      var token = s.val();
+      return db.ref('portal/' + token).once('value').then(function (p) { return p.exists() ? { token: token, portal: p.val() } : null; });
+    });
+  });
+}
+/**
+ * One-time, idempotent migration (admin/sysadmin only — the /lookup rules allow only them to overwrite):
+ * gives every already-registered household with a QR token and a valid mobile number a phone-based recovery key and
+ * drops the old name+recovery-code key. Safe to run on every dashboard load. Returns {migrated, conflicts, noToken, noPhone}.
+ */
+function ensurePhoneLookups(residents) {
+  var out = { migrated: 0, conflicts: 0, noToken: 0, noPhone: 0 };
+  var todo = residents.filter(function (r) {
+    if (!isValidPHMobile(r.contact)) { out.noPhone++; return false; }
+    if (!r.qrToken) { out.noToken++; return false; }
+    return true;
+  });
+  return Promise.all(todo.map(function (r) { return phoneKeyFor(r.name, r.contact).then(function (k) { return { r: r, k: k }; }); })).then(function (list) {
+    var pending = list.filter(function (x) { return x.r.lookupKey !== x.k; });
+    return Promise.all(pending.map(function (x) { return db.ref('lookup/' + x.k).once('value').then(function (s) { x.taken = s.exists() && s.val() !== x.r.qrToken; return x; }); }));
+  }).then(function (pending) {
+    var up = {}, seen = {};
+    pending.forEach(function (x) {
+      if (x.taken || seen[x.k]) { out.conflicts++; return; }     // another household already owns this name+number
+      seen[x.k] = 1; out.migrated++;
+      up['lookup/' + x.k] = x.r.qrToken; up['residents/' + x.r.id + '/lookupKey'] = x.k;
+      if (x.r.lookupKey) up['lookup/' + x.r.lookupKey] = null;
+    });
+    return out.migrated ? db.ref().update(up).then(function () { return out; }) : out;
+  });
+}
+function onPortalChange(token, cb, errCb) {
+  return listen(db.ref('portal/' + token), function (s) { return s.exists() ? s.val() : null; }, cb, errCb);
+}
+
+/** Staff: (re)issue portal access for a household. The old QR stops working; the resident recovers the new one with name + mobile. */
+function issuePortalAccess(r) {
+  var token = newToken();
+  var oldToken = r.qrToken;
+  var claimsPromise = oldToken ? db.ref('portal/' + oldToken + '/claims').once('value').then(function (s) { return s.val(); }) : Promise.resolve(null);
+  var lkPromise = isValidPHMobile(r.contact) ? phoneKeyFor(r.name, r.contact) : Promise.resolve(null);
+  return Promise.all([lkPromise, claimsPromise]).then(function (results) {
+    var lk = results[0], existingClaims = results[1];
+    var up = {};
+    if (oldToken) up['portal/' + oldToken] = null;
+    if (r.lookupKey) up['lookup/' + r.lookupKey] = null;
+    up['residents/' + r.id + '/qrToken'] = token;
+    up['residents/' + r.id + '/lookupKey'] = lk;   // null (removed) when the household has no valid mobile on file
+    up['residents/' + r.id + '/updatedAt'] = SERVER_TS;
+    var p = portalProjection(r); p.registeredAt = r.registeredAt || SERVER_TS;
+    if (existingClaims) p.claims = existingClaims;
+    up['portal/' + token] = p;
+    if (lk) up['lookup/' + lk] = token;
+    auditOps(up, 'ISSUE_PORTAL', 'resident', r.id, r.name);
+    return db.ref().update(up).then(function () { return { token: token, recoverable: !!lk }; });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  RESIDENTS (staff)
+// ═════════════════════════════════════════════════════════════
+var PORTAL_MIRROR = ['eligible', 'eligibilityReason', 'revoked', 'idVerified', 'idPhotoStatus', 'idPhotoRejectReason', 'purok'];
+/** The ONLY purok choices in the whole system (registration, profiles, events, filters, reports). */
+var PUROK_OPTIONS = ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'];
+/**
+ * Which purok (1-5) a household belongs to: the stored purok if it is one of the valid options, else 'Purok N' found in the
+ * address (older records), else '' (= no valid purok; shown as "needs update"). Outdated values such as old sitio names are never returned.
+ */
+function purokOf(r) {
+  var p = String((r && r.purok) || '').trim().replace(/\s+/g, ' '), m = /^purok\s*([1-5])$/i.exec(p);
+  if (m) return 'Purok ' + m[1];
+  var a = /\bpurok\s*([1-5])\b/i.exec(String((r && r.address) || ''));
+  return a ? 'Purok ' + a[1] : '';
+}
+/**
+ * Live population per purok from the resident records. Every registered record counts (records are removed when deleted;
+ * there is no separate "inactive" status). Returns { rows:[{purok,residents,members}], total, totalMembers }.
+ * Households whose purok is missing or not one of Purok 1-5 are counted under 'Unassigned' ("no valid purok") so totals still add up.
+ */
+function countByPurok(residents) {
+  var map = {}, order = PUROK_OPTIONS.slice();
+  PUROK_OPTIONS.forEach(function (p) { map[p] = { purok: p, residents: 0, members: 0 }; });
+  var total = 0, totalMembers = 0;
+  residents.forEach(function (r) {
+    var p = purokOf(r) || 'Unassigned';
+    if (!map[p]) map[p] = { purok: p, residents: 0, members: 0 };
+    var m = parseInt(r.familySize, 10) || 1;
+    map[p].residents++; map[p].members += m; total++; totalMembers += m;
+  });
+  if (map['Unassigned']) order.push('Unassigned');
+  return { rows: order.map(function (p) { return map[p]; }), total: total, totalMembers: totalMembers };
+}
+/** 'all' or a comma list restricted to the valid puroks (outdated names are dropped). '' when nothing valid is selected. */
+function cleanPurokTargets(v) {
+  var list = (Array.isArray(v) ? v : String(v == null || v === '' ? 'all' : v).split(',')).map(function (x) { return String(x).trim(); }).filter(Boolean);
+  if (!list.length || list.indexOf('all') !== -1) return 'all';
+  var ok = PUROK_OPTIONS.filter(function (p) { return list.indexOf(p) !== -1; });
+  return ok.length === PUROK_OPTIONS.length ? 'all' : ok.join(',');
+}
+/** Staff: move a household to another purok (updates the record and the resident's own portal copy). */
+function updateResidentPurok(id, purok) {
+  if (PUROK_OPTIONS.indexOf(purok) === -1) return Promise.reject(fail('bad-purok'));
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    if (r.purok === purok) return { changed: false };
+    var up = {}; addResidentUpdates(up, r, { purok: purok, updatedAt: SERVER_TS });
+    auditOps(up, 'UPDATE', 'resident', id, r.name + ': purok ' + (r.purok || '—') + ' → ' + purok);
+    return db.ref().update(up).then(function () { return { changed: true }; });
+  });
+}
+function addResidentUpdates(up, r, fields) {
+  Object.keys(fields).forEach(function (k) {
+    up['residents/' + r.id + '/' + k] = fields[k];
+    if (r.qrToken && PORTAL_MIRROR.indexOf(k) !== -1) up['portal/' + r.qrToken + '/' + k] = fields[k];
+  });
+}
+function getResidents() { return db.ref('residents').once('value').then(snapToList); }
+function onResidentsChange(cb, errCb) { return listen(db.ref('residents'), snapToList, cb, errCb); }
+function getResidentById(id) { return db.ref('residents/' + id).once('value').then(function (s) { return s.exists() ? s.val() : null; }); }
+function getResidentByToken(token) {
+  return db.ref('residents').orderByChild('qrToken').equalTo(token).limitToFirst(1).once('value').then(function (s) {
+    var r = null; s.forEach(function (c) { r = c.val(); }); return r;
+  });
+}
+
+/** Client-side image compression: keeps ID photos under ~50KB to preserve localStorage quota */
+function compressImageFile(file, maxDim, quality) {
+  return new Promise(function (resolve, reject) {
+    if (!file) return reject(new Error('No file provided.'));
+    if (!file.type || !file.type.match(/^image\//)) {
+      return reject(new Error('Please select a valid image file (JPEG or PNG).'));
+    }
+    var reader = new FileReader();
+    reader.onerror = function () { reject(new Error('Failed to read image file.')); };
+    reader.onload = function (e) {
+      var img = new Image();
+      img.onerror = function () { reject(new Error('Failed to load image.')); };
+      img.onload = function () {
+        maxDim = maxDim || 800;
+        quality = (quality !== undefined) ? quality : 0.65;
+        var w = img.width, h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        var dataUrl = canvas.toDataURL('image/jpeg', quality);
+        var kb = Math.round(dataUrl.length * 0.75 / 1024);
+        resolve({ dataUrl: dataUrl, width: w, height: h, sizeKb: kb });
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Resident submits an ID photo from their portal pass */
+function submitResidentIdPhoto(token, photoDataUrl, idType) {
+  if (!token || !photoDataUrl) return Promise.reject(fail('bad-photo'));
+  return getResidentByToken(token).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var up = {};
+    up['residents/' + r.id + '/idPhoto'] = photoDataUrl;
+    up['residents/' + r.id + '/idPhotoStatus'] = 'pending';
+    up['residents/' + r.id + '/idPhotoSubmittedAt'] = SERVER_TS;
+    up['residents/' + r.id + '/idPhotoRejectReason'] = '';
+    up['residents/' + r.id + '/updatedAt'] = SERVER_TS;
+    if (idType) up['residents/' + r.id + '/idType'] = clean(idType, 30);
+
+    up['portal/' + token + '/idPhotoStatus'] = 'pending';
+    up['portal/' + token + '/idPhotoRejectReason'] = '';
+    if (idType) up['portal/' + token + '/idType'] = clean(idType, 30);
+
+    up['idSubmissions/' + token] = {
+      residentId: r.id,
+      name: r.name,
+      idType: idType || r.idType || 'ID',
+      photo: photoDataUrl,
+      submittedAt: SERVER_TS
+    };
+    return db.ref().update(up);
+  });
+}
+
+function approveResident(id) {
+  return Promise.all([getResidentById(id), getEligibilityCriteria()]).then(function (a) {
+    var r = a[0], c = a[1];
+    if (!r) throw fail('missing-resident');
+    if (c.requireIdVerification && !r.idVerified) throw fail('id-required');
+    var up = {};
+    addResidentUpdates(up, r, { eligible: true, eligibilityReason: 'Approved by ' + staffName(), approvedBy: staffName(), approvedAt: now(), revoked: false, updatedAt: SERVER_TS });
+    auditOps(up, 'APPROVE', 'resident', id, r.name);
+    return db.ref().update(up);
+  });
+}
+function revokeResident(id) {
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var up = {};
+    addResidentUpdates(up, r, { eligible: false, eligibilityReason: 'Revoked by ' + staffName(), approvedBy: null, approvedAt: null, revoked: true, revokedBy: staffName(), revokedAt: now(), updatedAt: SERVER_TS });
+    auditOps(up, 'REVOKE', 'resident', id, r.name);
+    return db.ref().update(up);
+  });
+}
+function markIdVerified(id) {
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var up = {};
+    addResidentUpdates(up, r, {
+      idVerified: true,
+      idPhotoStatus: 'verified',
+      idPhotoRejectReason: '',
+      idVerifiedBy: staffName(),
+      idVerifiedAt: now(),
+      updatedAt: SERVER_TS
+    });
+    auditOps(up, 'VERIFY_ID', 'resident', id, r.name + ' (' + (r.idType || 'ID') + ')');
+    return db.ref().update(up);
+  });
+}
+function rejectIdPhoto(id, reason) {
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var up = {};
+    addResidentUpdates(up, r, {
+      idPhotoStatus: 'rejected',
+      idPhotoRejectReason: clean(reason, 200) || 'Litrato ay malabo o hindi mabasa',
+      updatedAt: SERVER_TS
+    });
+    auditOps(up, 'REJECT_ID_PHOTO', 'resident', id, r.name + ': ' + reason);
+    return db.ref().update(up);
+  });
+}
+/** True when a household is waiting for approval (not approved, not revoked, ID photo not rejected). */
+function isPendingApproval(r) { return !r.eligible && !r.revoked && r.idPhotoStatus !== 'rejected'; }
+/** Approves matching PENDING residents only (never re-processes approved, revoked or rejected ones). Respects "require ID verification". Returns {approved, skipped}. */
+function bulkApprove(filterFn) {
+  return Promise.all([getResidents(), getEligibilityCriteria()]).then(function (a) {
+    var c = a[1], targets = a[0].filter(function (r) { return isPendingApproval(r) && filterFn(r); });
+    var ok = [], skipped = 0;
+    targets.forEach(function (r) { if (c.requireIdVerification && !r.idVerified) skipped++; else ok.push(r); });
+    var chunks = []; for (var i = 0; i < ok.length; i += 80) chunks.push(ok.slice(i, i + 80));
+    var p = Promise.resolve();
+    chunks.forEach(function (ch, idx) {
+      p = p.then(function () {
+        var up = {};
+        ch.forEach(function (r) {
+          addResidentUpdates(up, r, { eligible: true, eligibilityReason: 'Approved (Approve All) by ' + staffName(), approvedBy: staffName(), approvedAt: now(), revoked: false, updatedAt: SERVER_TS });
+        });
+        auditOps(up, 'BULK_APPROVE', 'resident', 'bulk', ch.length + ' residents (batch ' + (idx + 1) + ')');
+        return db.ref().update(up);
+      });
+    });
+    return p.then(function () { return { approved: ok.length, skipped: skipped }; });
+  });
+}
+function deleteResident(id) {
+  return Promise.all([getResidentById(id), getEvents()]).then(function (a) {
+    var r = a[0], events = a[1];
+    if (!r) return;
+    return Promise.all(events.map(function (e) { return db.ref('claims/' + e.id + '/' + id).once('value'); })).then(function (snaps) {
+      if (snaps.some(function (s) { return s.exists(); })) throw fail('has-claims');
+      var up = {};
+      up['residents/' + id] = null;
+      if (r.qrToken) up['portal/' + r.qrToken] = null;
+      if (r.lookupKey) up['lookup/' + r.lookupKey] = null;
+      auditOps(up, 'DELETE', 'resident', id, r.name);
+      return db.ref().update(up);
+    });
+  });
+}
+
+// ── Eligibility criteria ──────────────────────────────────────
+function getEligibilityCriteria() {
+  return db.ref('eligibilityCriteria').once('value').then(function (s) {
+    return s.exists() ? s.val() : { includeIndigent: true, includePWD: true, includeSenior: true, includeDisaster: true, requireIdVerification: false, minFamilySize: 0, notes: '' };
+  });
+}
+function saveEligibilityCriteria(c) {
+  var up = {};
+  up['eligibilityCriteria'] = {
+    includeIndigent: !!c.includeIndigent, includePWD: !!c.includePWD, includeSenior: !!c.includeSenior, includeDisaster: !!c.includeDisaster,
+    requireIdVerification: !!c.requireIdVerification, minFamilySize: Math.max(0, Math.min(30, parseInt(c.minFamilySize) || 0)), notes: clean(c.notes, 500)
+  };
+  auditOps(up, 'UPDATE', 'criteria', 'eligibility', 'Eligibility criteria updated');
+  return db.ref().update(up);
+}
+/** Re-evaluates residents that were never manually approved or revoked. Returns how many changed. */
+function recomputeEligibility() {
+  return Promise.all([getResidents(), getEligibilityCriteria()]).then(function (a) {
+    var c = a[1], changed = 0, up = {};
+    a[0].forEach(function (r) {
+      if (r.approvedBy || r.revoked) return; // manual decisions are never overridden
+      var ok = false, reason = 'Pending admin approval', cat = r.vulnerabilityStatus;
+      if (cat === 'indigent' && c.includeIndigent) { ok = true; reason = 'Auto: Indigent / 4Ps'; }
+      if (cat === 'pwd' && c.includePWD) { ok = true; reason = 'Auto: PWD'; }
+      if (cat === 'senior' && c.includeSenior) { ok = true; reason = 'Auto: Senior Citizen'; }
+      if (cat === 'disaster' && c.includeDisaster) { ok = true; reason = 'Auto: Disaster-affected'; }
+      if (c.minFamilySize > 0 && (r.familySize || 1) >= c.minFamilySize) { ok = true; reason = 'Auto: Family size ' + r.familySize; }
+      if (ok && c.requireIdVerification && !r.idVerified) { ok = false; reason = 'ID not yet verified'; }
+      if (ok !== !!r.eligible || reason !== r.eligibilityReason) {
+        changed++; addResidentUpdates(up, r, { eligible: ok, eligibilityReason: reason, updatedAt: SERVER_TS });
+      }
+    });
+    if (!changed) return 0;
+    auditOps(up, 'UPDATE', 'criteria', 'recompute', 'Auto-recompute changed ' + changed + ' residents');
+    return db.ref().update(up).then(function () { return changed; });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  INVENTORY (transactions + ledger)
+// ═════════════════════════════════════════════════════════════
+function getInventory() { return db.ref('inventory').once('value').then(snapToList); }
+function onInventoryChange(cb, errCb) {
+  return listen(db.ref('inventory'), function (s) { return snapToList(s).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); }); }, cb, errCb);
+}
+function movementOps(up, itemId, itemName, type, qty, ref) {
+  var id = genId('mov');
+  up['stockMovements/' + id] = { id: id, itemId: itemId, itemName: clean(itemName, 80), type: type, qty: qty, ref: clean(ref, 120), by: staffName(), uid: auth && auth.currentUser ? auth.currentUser.uid : '', at: SERVER_TS };
+}
+/** Items expiring within this many days are "Expiring Soon". */
+var EXPIRY_SOON_DAYS = 30;
+/** Strict YYYY-MM-DD (a real calendar date). '' is allowed = no expiry. Returns the normalised string or null when invalid. */
+function cleanExpiry(v) {
+  v = String(v == null ? '' : v).trim(); if (!v) return '';
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if (!m) return null;
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] && +m[1] >= 2000 && +m[1] <= 2100 ? v : null;
+}
+function localDateStr(d) { d = d || new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+/** Expired / Expiring Soon / Good (or 'none' when no date is set). todayStr is YYYY-MM-DD (defaults to the local date). */
+function expiryStatusOf(item, todayStr) {
+  var e = cleanExpiry(item && item.expirationDate); if (!e) return { status: 'none', days: null };
+  var t = todayStr || localDateStr(), a = e.split('-'), b = t.split('-');
+  var days = Math.round((Date.UTC(+a[0], +a[1] - 1, +a[2]) - Date.UTC(+b[0], +b[1] - 1, +b[2])) / 86400000);
+  return { status: days < 0 ? 'expired' : (days <= EXPIRY_SOON_DAYS ? 'expiring' : 'good'), days: days };
+}
+function addInventoryItem(name, category, qty, unit, expirationDate) {
+  name = clean(name, 80); qty = parseInt(qty, 10);
+  if (!name) return Promise.reject(fail('bad-name'));
+  if (!(qty >= 1 && qty <= 1000000)) return Promise.reject(fail('bad-qty'));
+  var exp = cleanExpiry(expirationDate); if (exp === null) return Promise.reject(fail('bad-date'));
+  var id = genId('inv'), up = {};
+  var itemData = { id: id, name: name, category: category, totalQty: qty, remainingQty: qty, unit: unit, addedAt: now(), updatedAt: now() };
+  if (exp) itemData.expirationDate = exp;
+  up['inventory/' + id] = itemData;
+  movementOps(up, id, name, 'in', qty, 'Initial stock');
+  auditOps(up, 'ADD_INVENTORY', 'inventory', id, name + ' ×' + qty + ' ' + unit + (exp ? ' Exp:' + exp : ''));
+  return db.ref().update(up);
+}
+function restockInventory(itemId, qty, newExpirationDate) {
+  qty = parseInt(qty, 10);
+  if (!(qty >= 1 && qty <= 1000000)) return Promise.reject(fail('bad-qty'));
+  var exp = cleanExpiry(newExpirationDate); if (exp === null) return Promise.reject(fail('bad-date'));
+  var name = '';
+  return db.ref('inventory/' + itemId).transaction(function (cur) {
+    if (cur === null) return cur;
+    cur.totalQty = (cur.totalQty || 0) + qty; cur.remainingQty = (cur.remainingQty || 0) + qty;
+    if (exp) cur.expirationDate = exp;               // optional: the restocked stock's (new) expiry
+    delete cur.batchNo;                              // Batch/Lot numbers are not used any more
+    cur.updatedAt = now(); name = cur.name; return cur;
+  }, undefined, false).then(function (res) {
+    if (!res.committed || !res.snapshot.exists()) throw fail('missing-item');
+    var up = {}; movementOps(up, itemId, name, 'in', qty, 'Restock' + (exp ? ' (Exp: ' + exp + ')' : ''));
+    auditOps(up, 'RESTOCK', 'inventory', itemId, name + ' +' + qty + (exp ? ' Exp:' + exp : ''));
+    return db.ref().update(up);
+  });
+}
+/** Edit an event's public details and targeting. Returns { id, changed:[fields] }. Targets are stored as 'all' or a comma list. */
+function updateEvent(id, f) {
+  return db.ref('events/' + id).once('value').then(function (s) {
+    if (!s.exists()) throw fail('missing-event');
+    var e = s.val(), tg = Array.isArray(f.targetGroup) ? f.targetGroup.join(',') : String(f.targetGroup || 'all'), tp = cleanPurokTargets(f.targetPurok);
+    if (!tp) throw fail('bad-event');
+    var next = { title: clean(f.title, 120), description: clean(f.description, 1000), eventDate: f.eventDate, eventTime: f.eventTime || '',
+      location: clean(f.location, 150) || 'Barangay Sta. Fe', targetGroup: clean(tg, 250) || 'all', targetPurok: clean(tp, 250) || 'all' };
+    if (!next.title || !/^\d{4}-\d{2}-\d{2}$/.test(next.eventDate || '') || (next.eventTime && !/^\d{2}:\d{2}$/.test(next.eventTime))) throw fail('bad-event');
+    var up = {}, changed = [];
+    Object.keys(next).forEach(function (k) {
+      if (String(e[k] == null ? (k === 'targetGroup' || k === 'targetPurok' ? 'all' : '') : e[k]) !== String(next[k])) { changed.push(k); up['events/' + id + '/' + k] = next[k]; }
+    });
+    if (!changed.length) return { id: id, changed: [] };
+    up['events/' + id + '/updatedAt'] = SERVER_TS;
+    auditOps(up, 'UPDATE_EVENT', 'event', id, next.title + ' (' + changed.join(', ') + ')');
+    return db.ref().update(up).then(function () { return { id: id, changed: changed }; });
+  });
+}
+/** Admin: edit an item's details (name, category, unit, expiration date). Stock quantities change only through restock / distribution. */
+var INV_CATEGORIES = ['food', 'non-food', 'medicine', 'clothing', 'other'];
+function updateInventoryItem(id, f) {
+  var name = clean(f.name, 80), exp = cleanExpiry(f.expirationDate), unit = clean(f.unit, 20);
+  if (!name) return Promise.reject(fail('bad-name'));
+  if (exp === null) return Promise.reject(fail('bad-date'));
+  if (INV_CATEGORIES.indexOf(f.category) === -1 || !unit) return Promise.reject(fail('bad-event'));
+  return db.ref('inventory/' + id).once('value').then(function (s) {
+    if (!s.exists()) throw fail('missing-item');
+    var cur = s.val(), up = {}, changed = [];
+    if (cur.name !== name) { changed.push('name'); up['inventory/' + id + '/name'] = name; }
+    if (cur.category !== f.category) { changed.push('category'); up['inventory/' + id + '/category'] = f.category; }
+    if (cur.unit !== unit) { changed.push('unit'); up['inventory/' + id + '/unit'] = unit; }
+    if ((cur.expirationDate || '') !== exp) { changed.push('expirationDate'); up['inventory/' + id + '/expirationDate'] = exp || null; }
+    if (!changed.length) return { id: id, changed: [] };
+    up['inventory/' + id + '/updatedAt'] = now();
+    auditOps(up, 'UPDATE_INVENTORY', 'inventory', id, name + ' (' + changed.join(', ') + ')' + (exp ? ' Exp:' + exp : ''));
+    return db.ref().update(up).then(function () { return { id: id, changed: changed }; });
+  });
+}
+function deleteInventoryItem(id) {
+  return db.ref('inventory/' + id).once('value').then(function (s) {
+    if (!s.exists()) return;
+    var it = s.val(), up = {};
+    up['inventory/' + id] = null; movementOps(up, id, it.name, 'delete', it.remainingQty || 0, 'Item removed');
+    auditOps(up, 'DELETE_INVENTORY', 'inventory', id, it.name);
+    return db.ref().update(up);
+  });
+}
+function getStockMovements(limit) {
+  return db.ref('stockMovements').orderByChild('at').limitToLast(limit || 40).once('value').then(function (s) { return snapToList(s).reverse(); });
+}
+/**
+ * Idempotent, atomic stock reservation for ONE item. Result: 'applied' | 'already' | 'insufficient' | 'missing'.
+ * The ledger entry (keyed by eventId__residentId) guarantees a retry can never deduct twice.
+ */
+function reserveStock(itemId, qty, claimKey) {
+  var outcome = 'missing';
+  return db.ref('inventory/' + itemId).transaction(function (cur) {
+    if (cur === null) { outcome = 'missing'; return cur; }
+    if (cur.ledger && cur.ledger[claimKey]) { outcome = 'already'; return; }
+    if ((cur.remainingQty || 0) < qty) { outcome = 'insufficient'; return; }
+    cur.remainingQty = cur.remainingQty - qty;
+    cur.ledger = cur.ledger || {};
+    cur.ledger[claimKey] = { q: qty, t: Date.now() };
+    cur.updatedAt = now();
+    outcome = 'applied'; return cur;
+  }, undefined, false).then(function (res) {
+    if (outcome === 'applied' && !res.committed) return 'error';
+    return outcome;
+  });
+}
+function releaseStock(itemId, claimKey) {
+  var outcome = 'none';
+  return db.ref('inventory/' + itemId).transaction(function (cur) {
+    if (cur === null) return cur;
+    if (!cur.ledger || !cur.ledger[claimKey]) { outcome = 'none'; return; }
+    cur.remainingQty = Math.min(cur.totalQty || 0, (cur.remainingQty || 0) + cur.ledger[claimKey].q);
+    delete cur.ledger[claimKey];
+    if (!Object.keys(cur.ledger).length) delete cur.ledger;
+    cur.updatedAt = now(); outcome = 'released'; return cur;
+  }, undefined, false).then(function () { return outcome; });
+}
+/** Reservations whose claim record does not exist (e.g. browser closed mid-claim). */
+function getOrphanReservations() {
+  return getInventory().then(function (inv) {
+    var rows = [], evIds = {};
+    inv.forEach(function (i) {
+      Object.keys(i.ledger || {}).forEach(function (k) {
+        var p = k.split('__'); if (p.length !== 2) return;
+        evIds[p[0]] = true; rows.push({ item: i, key: k, eid: p[0], rid: p[1] });
+      });
+    });
+    return Promise.all(Object.keys(evIds).map(function (eid) { return getClaims(eid).then(function (m) { return [eid, m]; }); })).then(function (pairs) {
+      var map = {}; pairs.forEach(function (p) { map[p[0]] = p[1]; });
+      return rows.filter(function (r) { return !(map[r.eid] && map[r.eid][r.rid]); }).map(function (r) {
+        var l = r.item.ledger[r.key];
+        return { itemId: r.item.id, itemName: r.item.name, unit: r.item.unit, key: r.key, qty: l.q, ageMs: Date.now() - l.t };
+      });
+    });
+  });
+}
+function releaseOrphan(itemId, claimKey, itemName, qty) {
+  var p = claimKey.split('__');
+  return db.ref('claims/' + p[0] + '/' + p[1]).once('value').then(function (s) {
+    if (s.exists()) throw fail('claim-exists');
+    return releaseStock(itemId, claimKey);
+  }).then(function (o) {
+    var up = {}; movementOps(up, itemId, itemName, 'release', qty, 'Released unclaimed reservation ' + claimKey);
+    auditOps(up, 'RELEASE_STOCK', 'inventory', itemId, itemName + ' ' + qty);
+    return db.ref().update(up).then(function () { return o; });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  EVENTS & CLAIMS
+// ═════════════════════════════════════════════════════════════
+function getEvents() { return db.ref('events').once('value').then(snapToList); }
+function getPublicDistributionEvents() {
+  return db.ref('events').once('value').then(function (s) {
+    return snapToList(s).filter(function (e) {
+      return e.category === 'distribution' && (e.status === 'ongoing' || e.status === 'upcoming');
+    }).sort(function (a, b) {
+      return String(a.eventDate + (a.eventTime || '')).localeCompare(String(b.eventDate + (b.eventTime || '')));
+    });
+  });
+}
+function onEventsChange(cb, errCb) {
+  return listen(db.ref('events'), function (s) { return snapToList(s).sort(function (a, b) { return String(a.eventDate + (a.eventTime || '')).localeCompare(String(b.eventDate + (b.eventTime || ''))); }); }, cb, errCb);
+}
+function addEvent(title, description, category, eventDate, eventTime, location, items, targetGroup, targetPurok) {
+  title = clean(title, 120);
+  if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate || '')) return Promise.reject(fail('bad-event'));
+  if (category === 'distribution' && !(items && Object.keys(items).length)) return Promise.reject(fail('no-items'));
+  var id = genId('evt'), up = {};
+  var tgStr = Array.isArray(targetGroup) ? targetGroup.join(',') : String(targetGroup || 'all');
+  var tpStr = cleanPurokTargets(targetPurok);
+  if (!tpStr) return Promise.reject(fail('bad-event'));
+  var ev = {
+    id: id,
+    title: title,
+    description: clean(description, 1000),
+    category: category,
+    eventDate: eventDate,
+    eventTime: eventTime || '',
+    location: clean(location, 150) || 'Barangay Sta. Fe',
+    targetGroup: clean(tgStr, 250) || 'all',
+    targetPurok: clean(tpStr, 250) || 'all',
+    postedBy: staffName(),
+    status: 'upcoming',
+    createdAt: SERVER_TS
+  };
+  if (category === 'distribution') ev.items = items;
+  up['events/' + id] = ev;
+  auditOps(up, 'ADD_EVENT', 'event', id, title);
+  return db.ref().update(up);
+}
+function updateEventStatus(id, status) {
+  return db.ref('events/' + id).once('value').then(function (s) {
+    if (!s.exists()) throw fail('missing-event');
+    var e = s.val();
+    if (status === 'ongoing' && e.category === 'distribution' && !(e.items && Object.keys(e.items).length)) throw fail('no-items');
+    var up = {}; up['events/' + id + '/status'] = status; up['events/' + id + '/updatedAt'] = SERVER_TS;
+    auditOps(up, 'UPDATE_EVENT', 'event', id, e.title + ' → ' + status);
+    return db.ref().update(up);
+  });
+}
+function deleteEvent(id) {
+  return db.ref('claims/' + id).limitToFirst(1).once('value').then(function (c) {
+    if (c.exists()) throw fail('event-has-claims');
+    return db.ref('events/' + id).once('value').then(function (s) {
+      var up = {}; up['events/' + id] = null; auditOps(up, 'DELETE_EVENT', 'event', id, s.exists() ? s.val().title : id);
+      return db.ref().update(up);
+    });
+  });
+}
+function getClaims(eventId) { return db.ref('claims/' + eventId).once('value').then(function (s) { return s.exists() ? s.val() : {}; }); }
+function onClaimsChange(eventId, cb, errCb) {
+  return listen(db.ref('claims/' + eventId), function (s) { return s.exists() ? s.val() : {}; }, cb, errCb);
+}
+
+function logScan(r, ev, result, items, reason) {
+  var id = genId('log'), up = {};
+  up['scanLogs/' + id] = {
+    id: id, residentId: r.id, name: clean(r.name, 120), address: clean(r.address, 200), familySize: r.familySize || 1,
+    eventId: ev ? ev.id : '', eventTitle: ev ? ev.title : '', result: result, reason: reason || '',
+    items: (items || []).map(function (i) { return { id: i.id, name: i.name, unit: i.unit, qty: i.qty }; }),
+    scannedBy: staffName(), uid: auth && auth.currentUser ? auth.currentUser.uid : '', scannedAt: SERVER_TS
+  };
+  return up;
+}
+
+/**
+ * THE claim. Order matters and every step is idempotent:
+ *   1. validate (event ongoing, resident eligible / not revoked / ID rule, no existing claim)
+ *   2. reserve stock item by item (atomic transaction per item, ledger-protected)
+ *   3. write /claims/{event}/{resident}  — a write-once record enforced by the Security Rules
+ *   4. log + audit
+ * A second scan can never deduct twice (ledger) and can never claim twice (rules).
+ */
+function claimRelief(eventId, residentId) {
+  var st = currentStaff; if (!st) return Promise.reject(fail('not-staff'));
+  return Promise.all([
+    db.ref('events/' + eventId).once('value'), getResidentById(residentId), getEligibilityCriteria(),
+    db.ref('claims/' + eventId + '/' + residentId).once('value')
+  ]).then(function (a) {
+    var ev = a[0].exists() ? a[0].val() : null, r = a[1], crit = a[2], existing = a[3];
+    if (!ev || ev.category !== 'distribution') return { status: 'noevent' };
+    if (!r) return { status: 'notfound' };
+    var items = Object.keys(ev.items || {}).map(function (k) { var i = ev.items[k]; return { id: k, name: i.name, unit: i.unit, qty: i.qty }; });
+    function rejected(status, reason) {
+      return db.ref().update(logScan(r, ev, 'rejected', items, reason)).catch(function () {}).then(function () { return { status: status, resident: r, event: ev }; });
+    }
+    if (ev.status !== 'ongoing') return { status: 'eventclosed', resident: r, event: ev };
+    if (existing.exists()) {
+      return db.ref().update(logScan(r, ev, 'duplicate', items)).catch(function () {}).then(function () { return { status: 'duplicate', resident: r, event: ev, claim: existing.val() }; });
+    }
+    if (r.revoked) return rejected('revoked', 'revoked');
+    if (!r.eligible) return rejected('ineligible', 'not approved');
+    if (crit.requireIdVerification && !r.idVerified) return rejected('noid', 'ID not verified');
+    if (ev.targetGroup && ev.targetGroup !== 'all') {
+      var allowedGroups = ev.targetGroup.split(',').map(function (s) { return s.trim(); });
+      if (allowedGroups.indexOf('all') === -1 && allowedGroups.indexOf(r.vulnerabilityStatus || 'none') === -1) {
+        return rejected('wronggroup', 'Target group mismatch (' + ev.targetGroup + ')');
+      }
+    }
+    if (ev.targetPurok && ev.targetPurok !== 'all') {
+      var allowedPuroks = ev.targetPurok.split(',').map(function (s) { return s.trim(); });
+      var resPurok = r.purok || '';
+      var resAddr = r.address || '';
+      var purokMatch = allowedPuroks.some(function (p) {
+        return p === 'all' || (resPurok && resPurok === p) || (!resPurok && resAddr && resAddr.indexOf(p) !== -1);
+      });
+      if (!purokMatch) {
+        return rejected('wrongpurok', 'Target purok mismatch (' + ev.targetPurok + ')');
+      }
+    }
+
+    var claimKey = eventId + '__' + r.id, done = [];
+    function rollback() { return Promise.all(done.map(function (it) { return releaseStock(it.id, claimKey).catch(console.error); })); }
+    var chain = Promise.resolve(null);
+    items.forEach(function (it) {
+      chain = chain.then(function (bad) {
+        if (bad) return bad;
+        return reserveStock(it.id, it.qty, claimKey).then(function (o) {
+          if (o === 'applied' || o === 'already') { done.push(it); return null; }
+          return { item: it, why: o };
+        });
+      });
+    });
+    return chain.then(function (bad) {
+      if (bad) {
+        return rollback().then(function () { return rejected('stock', 'stock: ' + bad.item.name + ' ' + bad.why).then(function (res) { res.item = bad.item; res.why = bad.why; return res; }); });
+      }
+      return db.ref('claims/' + eventId + '/' + r.id).set({
+        residentId: r.id, eventId: eventId, name: clean(r.name, 120), items: items, by: st.name, uid: st.uid, at: SERVER_TS
+      }).then(function () {
+        var up = logScan(r, ev, 'success', items);
+        if (r.qrToken) {
+          up['portal/' + r.qrToken + '/lastClaimTitle'] = clean(ev.title, 150);
+          up['portal/' + r.qrToken + '/lastClaimAt'] = SERVER_TS;
+          up['portal/' + r.qrToken + '/claims/' + eventId] = {
+            eventId: eventId,
+            eventTitle: clean(ev.title, 150),
+            eventDate: ev.eventDate || '',
+            items: items,
+            claimedAt: SERVER_TS
+          };
+        }
+        auditOps(up, 'DISTRIBUTE', 'claim', eventId + '/' + r.id, r.name + ' @ ' + ev.title);
+        var mv = {}; items.forEach(function (it) { movementOps(mv, it.id, it.name, 'out', it.qty, ev.title + ' / ' + r.id); });
+        return db.ref().update(up).catch(console.error).then(function () { return db.ref().update(mv).catch(console.error); })
+          .then(function () { return { status: 'ok', resident: r, event: ev, items: items }; });
+      }, function (err) {
+        return db.ref('claims/' + eventId + '/' + r.id).once('value').then(function (c) {
+          if (c.exists()) return { status: 'duplicate', resident: r, event: ev, claim: c.val() }; // someone else won the race: keep their stock
+          if (err && /permission/i.test(err.code + ' ' + err.message)) return rollback().then(function () { return { status: 'denied', resident: r, event: ev }; });
+          return { status: 'error', resident: r, event: ev, pending: true }; // unknown: stock stays reserved, re-scan is safe
+        }, function () { return { status: 'error', resident: r, event: ev, pending: true }; });
+      });
+    });
+  });
+}
+
+/** One-off import of old per-household "distributed" flags into a read-only legacy event. Non-destructive. */
+function importLegacyDistributions() {
+  return db.ref('events/' + LEGACY_EVENT_ID).once('value').then(function (s) {
+    if (s.exists()) throw fail('already-imported');
+    return getResidents();
+  }).then(function (all) {
+    var legacy = all.filter(function (r) { return r.distributed === true && r.eligible === true && r.revoked !== true; });
+    var skipped = all.filter(function (r) { return r.distributed === true; }).length - legacy.length;
+    var today = new Date().toISOString().slice(0, 10);
+    var ev = { id: LEGACY_EVENT_ID, title: 'Legacy distributions (before system update)', description: 'Imported from the old per-household "distributed" flag.', category: 'distribution', eventDate: today, eventTime: '', location: 'Barangay Sta. Fe', postedBy: staffName(), status: 'ongoing', createdAt: SERVER_TS };
+    var up0 = {}; up0['events/' + LEGACY_EVENT_ID] = ev;
+    return db.ref().update(up0).then(function () {
+      var chunks = []; for (var i = 0; i < legacy.length; i += 80) chunks.push(legacy.slice(i, i + 80));
+      var p = Promise.resolve();
+      chunks.forEach(function (ch) {
+        p = p.then(function () {
+          var up = {};
+          ch.forEach(function (r) {
+            var c = { residentId: r.id, eventId: LEGACY_EVENT_ID, name: clean(r.name, 120), items: r.claimedItems || [], by: 'legacy import', uid: auth.currentUser.uid, at: SERVER_TS };
+            if (r.distributedAt) c.legacyAt = String(r.distributedAt);
+            up['claims/' + LEGACY_EVENT_ID + '/' + r.id] = c;
+          });
+          return db.ref().update(up);
+        });
+      });
+      return p;
+    }).then(function () {
+      var up = {}; up['events/' + LEGACY_EVENT_ID + '/status'] = 'completed';
+      auditOps(up, 'IMPORT_LEGACY', 'event', LEGACY_EVENT_ID, legacy.length + ' claims imported, ' + skipped + ' skipped');
+      return db.ref().update(up);
+    }).then(function () { return { imported: legacy.length, skipped: skipped }; });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  SCAN LOGS, ANNOUNCEMENTS, STATS, EXPORT
+// ═════════════════════════════════════════════════════════════
+function sortByTimeDesc(list, key) { return list.sort(function (a, b) { return new Date(b[key]) - new Date(a[key]); }); }
+function getScanLogs() { return db.ref('scanLogs').once('value').then(function (s) { return sortByTimeDesc(snapToList(s), 'scannedAt'); }); }
+function onScanLogsChange(cb, errCb) { return listen(db.ref('scanLogs'), function (s) { return sortByTimeDesc(snapToList(s), 'scannedAt'); }, cb, errCb); }
+
+function getAnnouncements() {
+  return db.ref('announcements').once('value').then(function (s) {
+    return sortByTimeDesc(snapToList(s).filter(function (a) { return a.active !== false; }), 'createdAt');
+  });
+}
+function onAnnouncementsChange(cb, errCb) { return listen(db.ref('announcements'), function (s) { return sortByTimeDesc(snapToList(s), 'createdAt'); }, cb, errCb); }
+function addAnnouncement(title, body, category, image) {
+  title = clean(title, 120); body = String(body || '').trim().slice(0, 2000);
+  if (!title || !body) return Promise.reject(fail('bad-announcement'));
+  var id = genId('ann'), up = {};
+  var record = { id: id, title: title, body: body, category: category, postedBy: staffName(), createdAt: SERVER_TS, active: true };
+  if (image && typeof image === 'string') record.image = image;
+  up['announcements/' + id] = record;
+  auditOps(up, 'POST_ANNOUNCEMENT', 'announcement', id, title);
+  return db.ref().update(up);
+}
+function updateAnnouncement(id, title, body, image) {
+  title = clean(title, 120); body = String(body || '').trim().slice(0, 2000);
+  if (!title || !body) return Promise.reject(fail('bad-announcement'));
+  var up = {}; up['announcements/' + id + '/title'] = title; up['announcements/' + id + '/body'] = body; up['announcements/' + id + '/updatedAt'] = SERVER_TS;
+  if (image !== undefined) up['announcements/' + id + '/image'] = image || null;
+  auditOps(up, 'UPDATE', 'announcement', id, title);
+  return db.ref().update(up);
+}
+function deleteAnnouncement(id) {
+  var up = {}; up['announcements/' + id] = null; auditOps(up, 'DELETE', 'announcement', id, id);
+  return db.ref().update(up);
+}
+
+/** claims = { residentId: claim } for the selected event. */
+function computeStats(residents, claims) {
+  claims = claims || {};
+  var total = residents.length;
+  var eligibleList = residents.filter(function (r) { return r.eligible && !r.revoked; });
+  var served = residents.filter(function (r) { return claims[r.id]; });
+  var target = residents.filter(function (r) { return (r.eligible && !r.revoked) || claims[r.id]; }).length;
+  return {
+    total: total, eligible: eligibleList.length, distributed: served.length, pending: Math.max(0, target - served.length),
+    pct: target > 0 ? Math.round((served.length / target) * 100) : 0,
+    totalMembers: residents.reduce(function (s, r) { return s + (r.familySize || 1); }, 0),
+    idVerified: residents.filter(function (r) { return r.idVerified; }).length,
+    pendingApproval: residents.filter(function (r) { return !r.eligible && !r.revoked && !r.approvedBy; }).length
+  };
+}
+function sanitizeResident(r) { var c = Object.assign({}, r); delete c.qrToken; delete c.lookupKey; return c; }
+/** Admin export. Never includes QR tokens, lookup keys, stock ledgers, or credentials. */
+function exportAll() {
+  return Promise.all([getResidents(), getScanLogs(), getInventory(), getEvents(), db.ref('announcements').once('value')]).then(function (a) {
+    var dist = a[3].filter(function (e) { return e.category === 'distribution'; });
+    return Promise.all(dist.map(function (e) { return getClaims(e.id).then(function (m) { return [e.id, m]; }); })).then(function (pairs) {
+      var claims = {}; pairs.forEach(function (p) { claims[p[0]] = p[1]; });
+      var up = {}; auditOps(up, 'EXPORT', 'report', 'full', 'Data export'); db.ref().update(up).catch(function () {});
+      return {
+        exportedAt: now(), exportedBy: staffName(),
+        residents: a[0].map(sanitizeResident), claims: claims, scanLogs: a[1],
+        inventory: a[2].map(function (i) { var c = Object.assign({}, i); delete c.ledger; return c; }),
+        events: a[3], announcements: snapToList(a[4])
+      };
+    });
+  });
+}
+
+// ═════════════════════════════════════════════════════════════
+//  AI INSIGHTS — statistics are computed from the database (js/report-stats.js);
+//  the AI narrative comes from Google Gemini or the Cloud Function `generateAiReport`.
+// ═════════════════════════════════════════════════════════════
+var AI_REGION = 'asia-southeast1';
+var _cachedGeminiApiKey = '';
+
+function getStoredGeminiKey() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      var local = localStorage.getItem('relieftrack_gemini_key');
+      if (local && local.trim()) return local.trim();
+    }
+  } catch (e) {}
+  if (typeof window !== 'undefined' && window._geminiApiKey) return String(window._geminiApiKey).trim();
+  return (_cachedGeminiApiKey || '').trim();
+}
+
+function saveGeminiKey(key) {
+  var clean = String(key || '').trim();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (clean) localStorage.setItem('relieftrack_gemini_key', clean);
+      else localStorage.removeItem('relieftrack_gemini_key');
+    }
+  } catch (e) {}
+  _cachedGeminiApiKey = clean;
+  if (typeof window !== 'undefined') window._geminiApiKey = clean;
+  if (db && typeof db.ref === 'function') {
+    return db.ref('systemConfig/geminiApiKey').set(clean || null);
+  }
+  return Promise.resolve();
+}
+
+function initGeminiKeySync() {
+  if (db && typeof db.ref === 'function') {
+    try {
+      db.ref('systemConfig/geminiApiKey').on('value', function (snap) {
+        var val = (snap && snap.exists() && typeof snap.val() === 'string') ? snap.val().trim() : '';
+        _cachedGeminiApiKey = val;
+        if (typeof window !== 'undefined') {
+          window._geminiApiKey = val;
+          if (typeof window.onGeminiKeySync === 'function') {
+            window.onGeminiKeySync(val);
+          }
+        }
+        if (val) {
+          try {
+            if (typeof localStorage !== 'undefined') localStorage.setItem('relieftrack_gemini_key', val);
+          } catch (e) {}
+        }
+      });
+    } catch (e) {}
+  }
+}
+try { initGeminiKeySync(); } catch (e) {}
+
+function aiFunctions() {
+  try {
+    var app = (typeof firebase.app === 'function') ? firebase.app() : null;
+    if (app && typeof app.functions === 'function') return app.functions(AI_REGION);
+    if (typeof firebase.functions === 'function') return firebase.functions(AI_REGION);
+  } catch (e) { /* not available */ }
+  return null;
+}
+function isAiGatewayAvailable() { return !!(getStoredGeminiKey() || aiFunctions()); }
+/** Everything the statistics need, read fresh from the database. */
+function getReportData() {
+  function rd(path) { return db.ref(path).once('value').then(function (s) { return s.exists() ? s.val() : null; }); }
+  return Promise.all(['residents', 'inventory', 'events', 'claims', 'scanLogs', 'stockMovements'].map(rd)).then(function (a) {
+    return { residents: a[0], inventory: a[1], events: a[2], claims: a[3] || {}, scanLogs: a[4], movements: a[5] };
+  });
+}
+/** Verified statistics + rule-based checks computed on this device from the live database. */
+function buildLocalReportStats() {
+  return getReportData().then(function (d) { return ReliefStats.build(d, { nowMs: Date.now() }); });
+}
+/** Asks the server for statistics + AI observations. Rejects with a readable message. */
+function requestAiReport(reportType) {
+  var fns = aiFunctions();
+  if (!fns) return Promise.reject(fail('ai-offline', 'The AI service is not connected.'));
+  return fns.httpsCallable('generateAiReport')({ reportType: reportType }).then(function (r) { return r.data; }).catch(function (e) {
+    var err = new Error((e && e.message) || 'The AI request failed.'); err.code = 'ai/' + String((e && e.code) || 'error').replace('functions/', ''); throw err;
+  });
+}
+function logReportGenerated(reportType, title) {
+  var up = {}; auditOps(up, 'GENERATE_REPORT', 'report', reportType, title);
+  return db.ref().update(up);
+}

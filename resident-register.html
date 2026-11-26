@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>ReliefTrack — Resident Portal</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    .id-type-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .id-type-btn {
+      padding: 5px 12px;
+      border-radius: 100px;
+      border: 1.5px solid #cfe3bd;
+      background: none;
+      color: var(--text-muted);
+      font-size: .68rem;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all .2s;
+      letter-spacing: .3px;
+    }
+
+    .id-type-btn.active {
+      border-color: var(--g5);
+      background: #e8f5e0;
+      color: var(--g2);
+    }
+  </style>
+</head>
+
+<body class="auth">
+  <div class="pg">
+    <div class="o1 orb"></div>
+    <div class="o2 orb"></div>
+    <div class="o3 orb"></div>
+  </div>
+
+  <div class="pw">
+    <div class="aw reg-card-wide">
+      <a class="bl2" id="backBtn">← Back to Home</a>
+      <div class="ac">
+        <div class="ah">
+          <img src="barangay-logo.jpeg" alt="Barangay Sta. Fe" class="card-logo" />
+          <div class="alo"><span class="rl">Relief</span><span class="rt">Track</span></div>
+          <h2 class="atit">Resident Portal &amp; Registration</h2>
+          <p class="asub">Barangay Sta. Fe, San Marcelino, Zambales — Opisyal na Rehistro ng Ayuda</p>
+        </div>
+
+        <div class="tsw">
+          <button class="tb active" id="tabReg">Register New Household</button>
+          <button class="tb" id="tabFind">Find My QR Code</button>
+        </div>
+
+        <!-- ══ REGISTER FORM ══ -->
+        <div id="fReg">
+          <div id="rErr" class="em"></div>
+          <div id="rSuc" class="sm"></div>
+
+          <div class="reg-cols">
+            <!-- Left Column: Personal Information & Barangay Sta. Fe Address -->
+            <div class="reg-col-left">
+              <!-- Personal Information Section -->
+              <div class="form-section">
+                <div class="form-section-title">
+                  <span>Personal Information (Punong Sambahayan)</span>
+                  <span style="font-size:.6rem;opacity:.7;">Standardized Format</span>
+                </div>
+
+                <!-- Structured Name Inputs -->
+                <div class="name-grid" style="margin-bottom:10px;">
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rFirstName">Unang Pangalan / First Name *</label>
+                    <div class="fw"><input type="text" id="rFirstName" placeholder="hal. Juan" autocomplete="given-name"
+                        maxlength="60" /></div>
+                  </div>
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rLastName">Apelyido / Last Name *</label>
+                    <div class="fw"><input type="text" id="rLastName" placeholder="hal. Dela Cruz"
+                        autocomplete="family-name" maxlength="60" /></div>
+                  </div>
+                </div>
+
+                <div class="name-grid" style="margin-bottom:6px;">
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rMiddleName">Gitnang Apelyido / Middle Name</label>
+                    <div class="fw"><input type="text" id="rMiddleName" placeholder="hal. Santos (buong apelyido)"
+                        autocomplete="additional-name" maxlength="60" /></div>
+                  </div>
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rSuffix">Suffix</label>
+                    <div class="fw">
+                      <select id="rSuffix" class="fw-select">
+                        <option value="">Wala / None</option>
+                        <option value="Jr.">Jr.</option>
+                        <option value="Sr.">Sr.</option>
+                        <option value="II">II</option>
+                        <option value="III">III</option>
+                        <option value="IV">IV</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;">
+                  <input type="checkbox" id="rNoMiddleName"
+                    style="width:15px;height:15px;accent-color:var(--g4);cursor:pointer;" />
+                  <label for="rNoMiddleName"
+                    style="font-size:.67rem;color:var(--text-pale);cursor:pointer;font-weight:600;">Walang Gitnang
+                    Apelyido (No Middle Name)</label>
+                </div>
+
+                <!-- Preserved Primary Full Name field (synchronized) -->
+                <div class="fg" style="margin-bottom:12px;">
+                  <label class="fl" for="rN">Buong Pangalan / Full Name *</label>
+                  <div class="fw">
+                    <input type="text" id="rN" placeholder="First Middle Last Suffix" autocomplete="off"
+                      maxlength="120" />
+                  </div>
+                  <div class="field-hint">Awtomatikong binubuo o maaaring i-type nang direkta ang kumpletong pangalan.
+                  </div>
+                </div>
+
+                <!-- Mobile Number -->
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="fl" for="rC">Mobile Number (Pilipinas) *</label>
+                  <div class="fw">
+                    <input type="tel" id="rC" placeholder="09XXXXXXXXX" maxlength="16" />
+                  </div>
+                  <div class="field-hint">Dito ipapadala ang mga SMS update at abiso para sa schedule ng ayuda.</div>
+                </div>
+              </div>
+
+              <!-- Household Details (Barangay Sta. Fe Exclusive) -->
+              <div class="form-section">
+                <div class="form-section-title">
+                  <span>Household Details (Barangay Sta. Fe)</span>
+                  <span class="ba" style="background:rgba(110,194,71,.2);color:#92d96a;font-size:.58rem;">Verified
+                    LGU</span>
+                </div>
+
+                <!-- Geographic Residency Lock Notice -->
+                <div class="brgy-lock-badge">
+                  <span>[✓] Rehistrado sa: Barangay Sta. Fe, San Marcelino, Zambales</span>
+                </div>
+
+                <!-- Standardized Purok Selector (Purok 1–5 only) -->
+                <div class="fg" style="margin-bottom:10px;">
+                  <label class="fl" for="rPurokSelect">Purok sa Barangay Sta. Fe *</label>
+                  <div class="fw">
+                    <select id="rPurokSelect" class="fw-select">
+                      <option value="">-- Pumili ng Purok (1–5) --</option>
+                      <option value="Purok 1">Purok 1</option>
+                      <option value="Purok 2">Purok 2</option>
+                      <option value="Purok 3">Purok 3</option>
+                      <option value="Purok 4">Purok 4</option>
+                      <option value="Purok 5">Purok 5</option>
+                    </select>
+                  </div>
+                  <!-- Preserved hidden/sync input for test compatibility -->
+                  <input type="hidden" id="rPurok" value="" />
+                </div>
+
+                <!-- House No. / Street / Block & Lot -->
+                <div class="fg" style="margin-bottom:10px;">
+                  <label class="fl" for="rStreet">House No. / Street / Landmark *</label>
+                  <div class="fw">
+                    <input type="text" id="rStreet" placeholder="hal. House 142, Main Road / Block 2 Lot 5"
+                      maxlength="140" />
+                  </div>
+                </div>
+
+                <!-- Preserved Full Address field (synchronized) -->
+                <div class="fg" style="margin-bottom:10px;">
+                  <label class="fl" for="rA">Full Address (Barangay Sta. Fe) *</label>
+                  <div class="fw">
+                    <input type="text" id="rA" placeholder="House No., Purok, Barangay Sta. Fe, San Marcelino, Zambales"
+                      maxlength="200" />
+                  </div>
+                </div>
+
+                <!-- Family Size -->
+                <div class="fg" style="margin-bottom:0;">
+                  <label class="fl" for="rFsize">Bilang ng Miyembro ng Pamilya (Family Members) *</label>
+                  <div class="fw">
+                    <input type="number" id="rFsize" min="1" max="30" value="1" />
+                  </div>
+                  <div class="field-hint">Kabuuang bilang ng naninirahan sa bahay (1 hanggang 30 miyembro).</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column: Vulnerability, Valid ID & Verification Guidelines -->
+            <div class="reg-col-right">
+              <!-- Eligibility Status -->
+              <div class="form-section">
+                <div class="form-section-title">
+                  <span>Eligibility Status (Kategorya)</span>
+                </div>
+                <div class="fg" style="margin-bottom:6px;">
+                  <label class="fl" for="rVstatus">Espesyal na Kategorya ng Sambahayan *</label>
+                  <div class="fw">
+                    <select id="rVstatus" class="fw-select">
+                      <option value="none">None / Not Applicable</option>
+                      <option value="indigent">Indigent / 4Ps Beneficiary</option>
+                      <option value="pwd">Person with Disability (PWD)</option>
+                      <option value="senior">Senior Citizen (60+)</option>
+                      <option value="disaster">Disaster / Calamity Affected</option>
+                    </select>
+                  </div>
+                </div>
+                <p class="field-hint">Ginagamit ng Barangay Admin upang magtakda ng nararapat na prayoridad sa
+                  pamamahagi ng tulong.</p>
+              </div>
+
+              <!-- Valid ID -->
+              <div class="form-section">
+                <div class="form-section-title">
+                  <span>Valid ID para sa Beripikasyon (Required)</span>
+                </div>
+                <div style="margin-bottom:6px;">
+                  <div style="font-size:.66rem;color:var(--text-pale);margin-bottom:8px;font-weight:600;">
+                    Pumili ng balidong ID na inyong ipapakita o i-a-upload para sa pagsusuri ng Barangay Admin:
+                  </div>
+                  <div class="id-type-row" id="idTypeRow">
+                    <button type="button" class="id-type-btn" data-type="PhilSys ID">PhilSys ID</button>
+                    <button type="button" class="id-type-btn" data-type="Barangay ID">Barangay ID</button>
+                    <button type="button" class="id-type-btn" data-type="Voter's ID">Voter's ID</button>
+                    <button type="button" class="id-type-btn" data-type="PWD ID">PWD ID</button>
+                    <button type="button" class="id-type-btn" data-type="Senior ID">Senior ID</button>
+                    <button type="button" class="id-type-btn" data-type="4Ps ID">4Ps ID</button>
+                    <button type="button" class="id-type-btn" data-type="Driver's License">Driver's License</button>
+                    <button type="button" class="id-type-btn" data-type="Passport">Passport</button>
+                  </div>
+                  <input type="hidden" id="rIdType" value="" />
+                </div>
+              </div>
+
+              <!-- Verification Guidelines & Privacy Statement -->
+              <div class="form-section" style="background:#fff7e3;border:1px solid #f1d49b;">
+                <div class="form-section-title">
+                  <span>Paalala sa Beripikasyon at Katapatan</span>
+                </div>
+                <div style="font-size:.7rem;color:var(--text-pale);line-height:1.5;margin-bottom:12px;">
+                  [1] Ang bawat sambahayan sa Barangay Sta. Fe ay may isang (1) opisyal na QR pass lamang.<br />
+                  [2] Pagkatapos magparehistro, kailangan munang ma-verify ang inyong ID ng Barangay Admin bago maging
+                  aprubado para sa ayuda.<br />
+                  [3] Maaaring mag-upload ng litrato ng ID sa inyong QR pass gamit ang cellphone camera o magpakita sa
+                  Barangay Hall.
+                </div>
+                <div
+                  style="display:flex;align-items:flex-start;gap:8px;background:rgba(0,0,0,.25);padding:10px;border-radius:8px;border:1px solid rgba(110,194,71,.2);">
+                  <input type="checkbox" id="rCertify" checked
+                    style="width:16px;height:16px;accent-color:var(--g4);margin-top:2px;cursor:pointer;" />
+                  <label for="rCertify"
+                    style="font-size:.67rem;color:#e8f5e0;font-weight:600;line-height:1.45;cursor:pointer;">
+                    Pinatutunayan ko na ako ay lehitimong residente ng Barangay Sta. Fe, San Marcelino, Zambales at
+                    totoo ang lahat ng impormasyong aking ibinigay.
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Full Width Action Buttons & Feedback -->
+            <div class="reg-full">
+              <button class="bs" id="rBtn">Generate My QR Code →</button>
+              <p class="ht">Already registered? Use "Find My QR Code" tab above.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- ══ FIND QR FORM ══ -->
+        <div id="fFind" style="display:none;">
+          <div id="fErr" class="em"></div>
+          <div class="fg">
+            <label class="fl" for="fN">Full Name</label>
+            <div class="fw"><input type="text" id="fN" placeholder="Enter your registered name" maxlength="120" /></div>
+          </div>
+          <div class="fg">
+            <label class="fl" for="fPhone">Registered Mobile Number</label>
+            <div class="fw"><input type="tel" id="fPhone" placeholder="09XXXXXXXXX" inputmode="numeric"
+                autocomplete="tel" maxlength="16" /></div>
+            <div class="field-hint">Use the same name and mobile number you registered with.</div>
+          </div>
+          <button class="bs" id="fBtn">Find My QR Code →</button>
+          <p class="ht">Can’t find your account? Ask barangay staff to help you.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="loading-overlay" id="loadingOverlay" style="display:none;">
+    <div class="spinner"></div>
+    <div class="loading-txt">Please wait...</div>
+  </div>
+
+  <!-- Firebase SDK (compat v10.12) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+  <script src="js/firebase.js"></script>
+  <script src="js/resident-register.js"></script>
+</body>
+
+</html>

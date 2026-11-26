@@ -1,0 +1,1133 @@
+/**
+ * ReliefTrack Dashboard (hardened build)
+ * - Staff must be signed in with Firebase Auth AND have an approved /staff/{uid} profile.
+ * - Roles are enforced by the database Security Rules; hiding buttons here is only a convenience.
+ * - Claims are per distribution event and written through claimRelief() (atomic, duplicate-proof).
+ */
+(function () {
+  'use strict';
+  var rootEl = document.documentElement;
+  rootEl.style.visibility = 'hidden'; // nothing is shown until the session is verified
+
+  requireStaff().then(function (profile) {
+    if (!profile) { location.replace('staff-login.html'); return; }
+    try { init(profile); } catch (e) { console.error(e); }
+    rootEl.style.visibility = '';
+  }).catch(function (e) { console.error(e); location.replace('staff-login.html'); });
+
+  function init(profile) {
+    var adminName = profile.name, role = profile.role;
+    var isAdmin = role === 'admin' || role === 'sysadmin', isSys = role === 'sysadmin';
+    var $ = function (id) { return document.getElementById(id); };
+
+    var roleAccess = {
+      staff:    ['dashboard', 'residents', 'scanner', 'inventory'],
+      admin:    ['dashboard', 'residents', 'scanner', 'inventory', 'events', 'announcements', 'ai', 'insights', 'reports', 'eligibility'],
+      sysadmin: ['dashboard', 'residents', 'scanner', 'inventory', 'events', 'announcements', 'ai', 'insights', 'reports', 'eligibility', 'users', 'audit']
+    };
+    var allowed = roleAccess[role] || roleAccess.staff;
+    document.querySelectorAll('.nl[data-section], .mm-link[data-section]').forEach(function (b) { if (allowed.indexOf(b.dataset.section) === -1) b.style.display = 'none'; });
+    document.querySelectorAll('[data-admin-only]').forEach(function (el) { if (!isAdmin) el.hidden = true; });
+    document.querySelectorAll('[data-sysadmin-only]').forEach(function (el) { if (!isSys) el.hidden = true; });
+
+    // ── State ────────────────────────────────────────────────
+    var allResidents = [], allScanLogs = [], allInventory = [], allAnnouncements = [], allEvents = [], allClaims = {};
+    var sessionScans = [], scanning = false, qrScanner = null, scanBusy = false, lastText = '', lastTextAt = 0;
+    var resFilter = 'all', resSearch = '', resPurok = 'all', evtFilter = 'all', currentModalResId = null;
+    var activeEventId = sessionStorage.getItem('rtActiveEvent') || '', offClaims = null;
+    var dupCounts = {}, evtQtyDraft = {};
+    var unsubs = [];
+
+    var overlay = $('loadingOverlay'), overlayTxt = $('loadingTxt');
+    function setLoading(s, t) { overlayTxt.textContent = t || 'Loading...'; overlay.style.display = s ? 'flex' : 'none'; }
+
+    var VSTATUS     = { none: 'None', indigent: 'Indigent', pwd: 'PWD', senior: 'Senior', disaster: 'Disaster' };
+    var CATICONS    = { general: '📢', schedule: '📅', advisory: '⚠️', eligibility: '📋' };
+    var EVTICONS    = { distribution: '🎁', meeting: '📋', advisory: '⚠️', other: '📌' };
+    var ROLE_LABELS = { staff: 'Staff', admin: 'Admin', sysadmin: 'Sysadmin' };
+    // Top-bar identity chip (presentation only)
+    try {
+      var PLAIN_ROLES = { staff: 'Relief Staff', admin: 'Barangay Admin', sysadmin: 'System Administrator' };
+      if ($('userName')) $('userName').textContent = adminName || 'Admin';
+      if ($('userRole')) $('userRole').textContent = PLAIN_ROLES[role] || role;
+      if ($('userAvatar')) $('userAvatar').textContent = String(adminName || 'A').trim().charAt(0) || 'A';
+    } catch (e) { /* cosmetic only */ }
+
+    function fmtDate(v) {
+      if (!v) return '—';
+      var d = new Date(v); if (isNaN(d)) return '—';
+      return d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    function formatTime12(t) { if (!t) return ''; var p = t.split(':'), h = parseInt(p[0], 10), ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return h + ':' + p[1] + ' ' + ap; }
+    function fmtEventDate(d, t) {
+      if (!d) return '—';
+      var dt = new Date(d + 'T' + (t || '00:00'));
+      return dt.toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + (t ? ' · ' + formatTime12(t) : '');
+    }
+    function countUp(id, t) {
+      var el = $(id); if (!el) return;
+      clearInterval(el._iv);
+      var c = parseInt(el.textContent, 10) || 0, step = Math.max(1, Math.ceil(Math.abs(t - c) / 20));
+      if (c === t) return;
+      el._iv = setInterval(function () { c = c < t ? Math.min(c + step, t) : Math.max(c - step, t); el.textContent = c; if (c === t) clearInterval(el._iv); }, 25);
+    }
+    function activeEvent() { return allEvents.find(function (e) { return e.id === activeEventId; }) || null; }
+    function errText(e) {
+      var c = (e && e.code) || '', m = (e && e.message) || '';
+      if (c === 'relief/id-required') return 'This resident’s ID must be verified first (Eligibility settings require it).';
+      if (c === 'relief/event-has-claims') return 'Cannot delete this event: relief goods have already been claimed by residents for this event. To preserve distribution and inventory audit records, keep it marked as Cancelled or Completed.';
+      if (c === 'relief/has-claims')  return 'Cannot delete: there are existing distribution records associated with this entry. If deleting a resident, revoke their eligibility instead.';
+      if (c === 'relief/no-items')    return 'A distribution event needs at least one item.';
+      if (c === 'relief/bad-date')    return 'Enter a valid expiration date (e.g. 2026-12-31).';
+      if (c === 'relief/bad-qty')     return 'Enter a whole number between 1 and 1,000,000.';
+      if (c === 'relief/already-imported') return 'The legacy import was already done.';
+      if (c === 'relief/claim-exists') return 'A claim exists for this reservation, so it was not released.';
+      if (c === 'relief/bad-purok')  return 'Choose a valid purok (Purok 1 to 5).';
+      if (c === 'relief/bad-event')  return 'Please check the event title, date and time.';
+      if (c === 'relief/missing-event' || c === 'relief/missing-resident') return 'That record no longer exists.';
+      if (/permission/i.test(c + ' ' + m)) return 'You do not have permission for this action.';
+      return 'Something went wrong. Please try again.';
+    }
+    function run(label, fn, okFn) {
+      setLoading(true, label);
+      return Promise.resolve().then(fn).then(function (r) { setLoading(false); if (okFn) okFn(r); }).catch(function (e) { console.error(e); setLoading(false); alert(errText(e)); });
+    }
+    function showDbError(err) {
+      var b = $('dbErrorBanner'); if (!b) return;
+      b.textContent = '⚠️ ' + ((err && /permission/i.test((err.code || '') + ' ' + (err.message || ''))) ? 'Some data could not be loaded: your account does not have permission. Contact the system administrator.' : 'Connection problem — the data on screen may be out of date.');
+      b.classList.add('show');
+    }
+    function hideDbError() { var b = $('dbErrorBanner'); if (b) b.classList.remove('show'); }
+    function track(off) { unsubs.push(off); }
+
+    // ── Navigation ────────────────────────────────────────────
+    function showSection(name) {
+      if (allowed.indexOf(name) === -1) return;
+      document.querySelectorAll('.ds').forEach(function (s) { s.classList.remove('active'); });
+      document.querySelectorAll('.nl[data-section]').forEach(function (l) { l.classList.toggle('active', l.dataset.section === name); });
+      document.querySelectorAll('.mm-link[data-section]').forEach(function (l) { l.classList.toggle('active', l.dataset.section === name); });
+      var sec = $('sec-' + name); if (sec) sec.classList.add('active');
+      if (name !== 'scanner' && scanning) stopScan();
+      $('mobileMenu').classList.remove('open');
+      if (name === 'insights' && window.AiInsights) AiInsights.onShow();
+      if (name === 'reports')     renderReports();
+      if (name === 'users')       renderUsers();
+      if (name === 'audit')       renderAudit();
+      if (name === 'eligibility') loadEligibilityCriteria();
+      if (name === 'ai')          updateAiStats();
+      if (name === 'inventory')   renderMovements();
+    }
+    document.querySelectorAll('.nl[data-section]').forEach(function (b) { b.addEventListener('click', function () { showSection(b.dataset.section); }); });
+    document.querySelectorAll('.mm-link[data-section]').forEach(function (l) { l.addEventListener('click', function () { showSection(l.dataset.section); }); });
+    $('hamburgerBtn').addEventListener('click', function () { $('mobileMenu').classList.toggle('open'); });
+
+    function cleanup() { unsubs.forEach(function (f) { try { f(); } catch (e) {} }); unsubs = []; if (offClaims) { offClaims(); offClaims = null; } }
+    function doLogout() {
+      if (scanning) stopScan();
+      cleanup();
+      staffLogout().catch(function () {}).then(function () { location.href = 'index.html'; });
+    }
+    $('logoutBtn').addEventListener('click', doLogout);
+    $('mobileLogout').addEventListener('click', doLogout);
+    window.addEventListener('pagehide', cleanup);
+
+    onConnectionChange(function (online) {
+      var b = $('fbStatus'), t = $('fbStatusTxt');
+      b.className = 'fb-status ' + (online ? 'fb-online' : 'fb-offline'); t.textContent = online ? 'Live' : 'Offline';
+      if (online) hideDbError();
+    });
+
+    var phoneMigrationDone = false;
+    // ═══ REAL-TIME LISTENERS (each registered once, detached on logout / page close) ═══
+    track(onResidentsChange(function (r) {
+      allResidents = r.sort(function (a, b) { return new Date(b.registeredAt) - new Date(a.registeredAt); });
+      dupCounts = {};
+      allResidents.forEach(function (x) { var k = normName(x.name) + '|' + normName(x.address); dupCounts[k] = (dupCounts[k] || 0) + 1; });
+      renderDashboard(); renderResidents(); renderSummaryTable(); updateAiStats();
+      if (isAdmin && !phoneMigrationDone) {   // give already-registered households a phone-based recovery key (idempotent)
+        phoneMigrationDone = true;
+        ensurePhoneLookups(allResidents).then(function (res) { if (res.migrated || res.conflicts) console.info('Phone recovery index:', res); }).catch(function (e) { phoneMigrationDone = false; console.warn('Phone recovery migration skipped:', e && e.message); });
+      }
+    }, showDbError));
+    track(onScanLogsChange(function (l) { allScanLogs = l; renderRecentActivity(); renderLogTable(); }, showDbError));
+    track(onInventoryChange(function (i) { allInventory = i; renderInventory(); renderScanEventInfo(); renderEvtItemsForm(); renderLowStock(); countUp('statInvItems', i.length); }, showDbError));
+    track(onAnnouncementsChange(function (a) { allAnnouncements = a; renderAnnouncements(); }, showDbError));
+    track(onEventsChange(function (e) {
+      allEvents = e; renderEvents(); renderUpcomingEvents();
+      var dist = distEvents();
+      if (!activeEventId || !dist.some(function (x) { return x.id === activeEventId; })) setActiveEvent(pickDefaultEvent()); else renderEventSelectors();
+    }, showDbError));
+
+    // ── Active distribution event & its claims ───────────────
+    function distEvents() { return allEvents.filter(function (e) { return e.category === 'distribution'; }).sort(function (a, b) { return String(b.eventDate).localeCompare(String(a.eventDate)); }); }
+    function pickDefaultEvent() {
+      var d = distEvents(), ongoing = d.filter(function (e) { return e.status === 'ongoing'; });
+      return ongoing.length ? ongoing[0].id : (d.length ? d[0].id : '');
+    }
+    function setActiveEvent(id) {
+      if (id === activeEventId && offClaims) { renderEventSelectors(); return; }
+      activeEventId = id || ''; sessionStorage.setItem('rtActiveEvent', activeEventId);
+      if (offClaims) { offClaims(); offClaims = null; }
+      allClaims = {};
+      if (activeEventId) {
+        offClaims = onClaimsChange(activeEventId, function (m) { allClaims = m || {}; rerenderClaimViews(); }, showDbError);
+      }
+      renderEventSelectors(); rerenderClaimViews();
+    }
+    function rerenderClaimViews() { renderDashboard(); renderResidents(); renderSummaryTable(); renderScanEventInfo(); updateAiStats(); }
+    function renderEventSelectors() {
+      var d = distEvents(), labels = { upcoming: 'upcoming', ongoing: 'ONGOING', completed: 'completed', cancelled: 'cancelled' };
+      var html = d.length ? d.map(function (e) { return '<option value="' + esc(e.id) + '"' + (e.id === activeEventId ? ' selected' : '') + '>' + esc(e.title) + ' (' + (labels[e.status] || e.status) + ')</option>'; }).join('') : '<option value="">No distribution event yet</option>';
+      ['dashEventSel', 'scanEventSel'].forEach(function (id) { var s = $(id); if (s) s.innerHTML = html; });
+    }
+    ['dashEventSel', 'scanEventSel'].forEach(function (id) { $(id).addEventListener('change', function (e) { setActiveEvent(e.target.value); }); });
+
+    // ═══ DASHBOARD ═══
+    function renderDashboard() {
+      var s = computeStats(allResidents, allClaims), ev = activeEvent();
+      countUp('statTotal', s.total); countUp('statDist', s.distributed); countUp('statPend', s.pending); countUp('statElig', s.eligible);
+      countUp('statMembers', s.totalMembers); countUp('statIdVerified', s.idVerified);
+      var bar = $('progressBar'); if (bar) bar.style.width = s.pct + '%';
+      var pct = $('progressPct'); if (pct) pct.textContent = s.pct + '%';
+      var pl = $('progressLabel'); if (pl) pl.textContent = ev ? 'Distribution Progress — ' + ev.title : 'Distribution Progress (no event selected)';
+      var sub = $('dashSubtitle'); if (sub) sub.textContent = 'Welcome, ' + adminName + ' (' + (ROLE_LABELS[role] || role) + ') — ' + s.total + ' households registered';
+      renderPurokCounts();
+      var pa = $('pendingApprovalAlert');
+      if (pa) { if (isAdmin && s.pendingApproval > 0) { pa.style.display = 'flex'; pa.querySelector('.pa-count').textContent = s.pendingApproval; } else pa.style.display = 'none'; }
+    }
+    function renderPurokCounts() {
+      var tb = $('purokTbody'); if (!tb) return;
+      var c = countByPurok(allResidents);
+      $('purokTotalBadge').textContent = c.total + (c.total === 1 ? ' resident' : ' residents');
+      $('purokTotal').textContent = c.total; $('purokMembers').textContent = c.totalMembers;
+      if (!c.total) { tb.innerHTML = '<tr class="es"><td colspan="4">No residents registered yet.</td></tr>'; return; }
+      var bad = c.rows.filter(function (r) { return r.purok === 'Unassigned'; })[0], nt = $('purokNotice');
+      if (nt) {
+        nt.hidden = !(bad && bad.residents);
+        if (bad && bad.residents) { nt.innerHTML = bad.residents + (bad.residents === 1 ? ' household has' : ' households have') + ' no valid purok (only Purok 1–5 are allowed). Open Beneficiaries, filter “No valid purok”, and use the <b>Purok</b> button to assign one. <button type="button" id="purokFixBtn">Review now</button>'; var fb = $('purokFixBtn'); if (fb) fb.onclick = function () { resPurok = 'none'; $('resPurokFilter').value = 'none'; showSection('residents'); renderResidents(); }; }
+      }
+      tb.innerHTML = c.rows.filter(function (r) { return r.residents > 0 || PUROK_OPTIONS.indexOf(r.purok) !== -1; }).map(function (r) {
+        var pct = Math.round(r.residents / c.total * 100);
+        return '<tr><td><strong>' + esc(r.purok === 'Unassigned' ? 'No valid purok' : r.purok) + '</strong></td><td><strong>' + r.residents + '</strong></td><td>' + r.members + '</td>' +
+          '<td><div class="purok-bar"><span style="width:' + pct + '%"></span></div><small>' + pct + '%</small></td></tr>';
+      }).join('');
+    }
+    $('pendingApprovalAlert').addEventListener('click', function () { showSection('residents'); $('filterInelig').click(); });
+
+    function resultBadge(l) {
+      if (l.result === 'success')   return '<span class="ba bok">✅ Distributed</span>';
+      if (l.result === 'duplicate') return '<span class="ba bdu">⚠️ Duplicate</span>';
+      return '<span class="ba ber" title="' + esc(l.reason || '') + '">⛔ Rejected</span>';
+    }
+    // ── Distribution Overview chart (successful distributions per day, last 7 days) ──
+    function renderDistChart() {
+      var host = $('distChart'); if (!host) return;
+      var days = [], i;
+      for (i = 6; i >= 0; i--) { var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i); days.push({ t: d.getTime(), label: d.toLocaleDateString('en-PH', { weekday: 'short' }), n: 0 }); }
+      allScanLogs.forEach(function (l) {
+        if (l.result !== 'success') return;
+        var x = new Date(l.scannedAt); if (isNaN(x)) return; x.setHours(0, 0, 0, 0);
+        for (var k = 0; k < days.length; k++) if (days[k].t === x.getTime()) { days[k].n++; break; }
+      });
+      var max = Math.max.apply(null, days.map(function (x) { return x.n; }));
+      if (!max) { host.innerHTML = '<div class="chart-empty">No distributions recorded in the last 7 days.</div>'; return; }
+      var top = max <= 4 ? 4 : Math.ceil(max / 4) * 4, W = 420, H = 210, L = 34, B = 26, T = 10, ph = H - B - T, bw = (W - L - 8) / 7, out = '';
+      for (i = 0; i <= 4; i++) {
+        var y = T + ph - (ph * i / 4);
+        out += '<line x1="' + L + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#e1eed4"/><text x="' + (L - 6) + '" y="' + (y + 3) + '" font-size="10" fill="#5a7a40" text-anchor="end">' + Math.round(top * i / 4) + '</text>';
+      }
+      days.forEach(function (x, idx) {
+        var h = ph * x.n / top, bx = L + idx * bw + bw * 0.2, w = bw * 0.6;
+        out += '<rect x="' + bx + '" y="' + (T + ph - h) + '" width="' + w + '" height="' + h + '" rx="4" fill="' + (idx === 6 ? '#3d7a26' : '#6ec247') + '"><title>' + x.label + ': ' + x.n + ' claim(s)</title></rect>' +
+               '<text x="' + (bx + w / 2) + '" y="' + (H - 8) + '" font-size="10" fill="#5a7a40" text-anchor="middle">' + x.label + '</text>';
+      });
+      host.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Successful distributions per day, last 7 days">' + out + '</svg>';
+    }
+    function renderRecentActivity() {
+      var tbody = $('recentTbody'), badge = $('recentBadge'); if (!tbody) return;
+      try { renderDistChart(); } catch (e) { /* chart is cosmetic */ }
+      var okCount = allScanLogs.filter(function (l) { return l.result === 'success'; }).length;
+      badge.textContent = okCount + ' distributions · ' + allScanLogs.length + ' scans';
+      var recent = allScanLogs.slice(0, 10);
+      if (!recent.length) { tbody.innerHTML = '<tr class="es"><td colspan="7">No recent scans.</td></tr>'; return; }
+      tbody.innerHTML = recent.map(function (l, i) {
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(l.name) + '</strong></td><td>' + esc(l.address) + '</td><td>' + (l.familySize || 1) + ' member(s)</td><td>' + esc(l.scannedBy) + '</td><td>' + fmtDate(l.scannedAt) + '</td><td>' + resultBadge(l) + '</td></tr>';
+      }).join('');
+    }
+    function renderUpcomingEvents() {
+      var wrap = $('upcomingEventsList'), badge = $('upcomingBadge'); if (!wrap) return;
+      var today = new Date(); today.setHours(0, 0, 0, 0);
+      var up = allEvents.filter(function (e) { return e.status === 'upcoming' && new Date(e.eventDate + 'T00:00') >= today; }).slice(0, 3);
+      badge.textContent = up.length + ' upcoming';
+      if (!up.length) { wrap.innerHTML = '<p style="font-size:.78rem;color:var(--text-muted);font-style:italic;padding:4px 0;">No upcoming events scheduled.</p>'; return; }
+      wrap.innerHTML = up.map(function (e) {
+        return '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #f4f9ef;"><span style="font-size:1.2rem;">' + (EVTICONS[e.category] || '📌') + '</span>' +
+          '<div style="flex:1;"><div style="font-size:.82rem;font-weight:700;color:var(--g2);">' + esc(e.title) + '</div><div style="font-size:.7rem;color:var(--text-muted);">' + esc(fmtEventDate(e.eventDate, e.eventTime)) + ' · ' + esc(e.location) + '</div></div><span class="ev-status-badge evs-upcoming">Upcoming</span></div>';
+      }).join('');
+    }
+    function renderLowStock() {
+      var el = $('lowStockAlert'); if (!el) return;
+      var low = allInventory.filter(function (i) { return i.totalQty > 0 && (i.remainingQty / i.totalQty) <= 0.2; });
+      if (!low.length) { el.style.display = 'none'; return; }
+      el.style.display = 'block';
+      el.textContent = '⚠️ Low stock: ' + low.map(function (i) { return i.name + ' (' + i.remainingQty + '/' + i.totalQty + ' ' + i.unit + ')'; }).join(', ');
+    }
+
+    // ═══ RESIDENTS ═══
+    $('resSearch').addEventListener('input', function (e) { resSearch = e.target.value.toLowerCase(); renderResidents(); });
+    $('resPurokFilter').addEventListener('change', function (e) { resPurok = e.target.value; renderResidents(); });
+    var filterMap = { filterAll: 'all', filterPend: 'pending', filterDist: 'distributed', filterElig: 'eligible', filterInelig: 'ineligible', filterNoId: 'noid', filterIndig: 'indigent', filterPWD: 'pwd', filterSenior: 'senior' };
+    Object.keys(filterMap).forEach(function (id) {
+      var btn = $(id); if (!btn) return;
+      btn.addEventListener('click', function () {
+        resFilter = filterMap[id];
+        Object.keys(filterMap).forEach(function (bid) { var b = $(bid); if (b) { b.style.background = ''; b.style.color = ''; } });
+        btn.style.background = 'var(--g4)'; btn.style.color = '#fff'; renderResidents();
+      });
+    });
+    function actBtn(act, id, label, style, cls) { return '<button class="tbn' + (cls ? ' ' + cls : '') + '"' + (style ? ' style="' + style + '"' : '') + ' data-act="' + act + '" data-id="' + esc(id) + '">' + label + '</button>'; }
+
+    function renderIdVerificationQueue() {
+      var tbody = $('idVerifyTbody'), badge = $('idVerifyBadge'); if (!tbody) return;
+      var queue = allResidents.filter(function (r) {
+        return r.idPhoto && !r.idVerified && r.idPhotoStatus !== 'rejected';
+      });
+      if (badge) badge.textContent = queue.length + ' pending';
+      if (!queue.length) {
+        tbody.innerHTML = '<tr class="es"><td colspan="8">No pending ID photo submissions.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = queue.map(function (r, i) {
+        var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
+        var thumb = '<img src="' + esc(r.idPhoto) + '" style="height:36px;width:56px;object-fit:cover;border-radius:4px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="Click to review full photo"/>';
+        var acts = actBtn('verify', r.id, 'Review ID', 'background:#d4eeff;color:#1a6aaa;') + ' ' +
+                   actBtn('approveId', r.id, 'Approve', 'background:#d4f4e0;color:#0e7a35;') + ' ' +
+                   actBtn('rejectPhoto', r.id, 'Reject', 'background:#ffeaea;color:#cc3030;');
+        return '<tr><td>' + (i + 1) + '</td>' +
+          '<td><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.65rem;color:var(--text-muted);">' + esc(r.purok || r.address || '') + '</span></td>' +
+          '<td>' + vst + '</td>' +
+          '<td><strong>' + esc(r.idType || 'Valid ID') + '</strong></td>' +
+          '<td>' + thumb + '</td>' +
+          '<td>' + fmtDate(r.idPhotoSubmittedAt || r.registeredAt) + '</td>' +
+          '<td><span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;">Pending Review</span></td>' +
+          '<td style="white-space:nowrap;">' + acts + '</td></tr>';
+      }).join('');
+    }
+
+    function renderResidents() {
+      renderIdVerificationQueue();
+      var tbody = $('resTbody'), badge = $('resBadge'); if (!tbody) return;
+      var list = allResidents.slice();
+      if (resFilter === 'pending')     list = list.filter(function (r) { return r.eligible && !allClaims[r.id]; });
+      if (resFilter === 'distributed') list = list.filter(function (r) { return allClaims[r.id]; });
+      if (resFilter === 'eligible')    list = list.filter(function (r) { return r.eligible; });
+      if (resFilter === 'ineligible')  list = list.filter(function (r) { return !r.eligible; });
+      if (resFilter === 'noid')        list = list.filter(function (r) { return !r.idVerified; });
+      if (resFilter === 'indigent' || resFilter === 'pwd' || resFilter === 'senior') list = list.filter(function (r) { return r.vulnerabilityStatus === resFilter; });
+      if (resPurok !== 'all') list = list.filter(function (r) { return resPurok === 'none' ? !purokOf(r) : purokOf(r) === resPurok; });
+      if (resSearch) list = list.filter(function (r) {
+        return [r.name, r.address, r.purok, r.contact].some(function (v) { return String(v || '').toLowerCase().indexOf(resSearch) !== -1; });
+      });
+      badge.textContent = list.length + ' total';
+      if (!list.length) { tbody.innerHTML = '<tr class="es"><td colspan="10">No residents found.</td></tr>'; return; }
+      var ev = activeEvent(), canClaim = ev && ev.status === 'ongoing';
+      tbody.innerHTML = list.map(function (r, i) {
+        var dup = dupCounts[normName(r.name) + '|' + normName(r.address)] > 1 ? '<span class="dup-badge" title="Another record has the same name and address">⚠ possible duplicate</span>' : '';
+        var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
+        var idCell;
+        if (r.idVerified) idCell = '<span class="ba bok">[✓] Verified</span><br/><span style="font-size:.62rem;color:var(--text-muted);">' + esc(r.idType || 'ID') + '</span>';
+        else if (r.idPhoto && r.idPhotoStatus === 'pending') idCell = '<span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;">[Photo Submitted]</span><br/><span style="font-size:.62rem;color:var(--text-muted);">' + esc(r.idType || 'ID') + '</span>';
+        else if (r.idPhotoStatus === 'rejected') idCell = '<span class="ba ber" title="' + esc(r.idPhotoRejectReason || '') + '">[Photo Rejected]</span><br/><span style="font-size:.62rem;color:var(--text-muted);">' + esc(r.idType || 'ID') + '</span>';
+        else if (r.idType) idCell = '<span class="ba bpd">[Pending] ' + esc(r.idType) + '</span><br/><span style="font-size:.62rem;color:var(--text-muted);">In-Person Check</span>';
+        else idCell = '<span class="ba ber">[No ID]</span>';
+        var eligCell;
+        if (r.revoked) eligCell = '<span class="ba ber">🚫 Revoked</span>';
+        else if (r.eligible) eligCell = '<span class="ba bok">✅ Approved</span><br/><span style="font-size:.62rem;color:var(--text-muted);">by ' + esc(r.approvedBy || 'Admin') + '</span>';
+        else eligCell = '<span class="ba bpd">⏳ Pending</span>';
+        var claimed = allClaims[r.id];
+        var statusBadge = claimed ? '<span class="ba bok">✅ Received</span>' : (r.eligible ? '<span class="ba bpd">⏳ Pending</span>' : '<span class="ba" style="background:#eee;color:#777;">—</span>');
+        var btns = '';
+        if (isAdmin) {
+          if (!r.idVerified) btns += actBtn('verify', r.id, r.idPhoto ? 'Review Photo' : 'Verify ID', 'background:#d4eeff;color:#1a6aaa;margin-bottom:3px;') + '<br/>';
+          btns += !r.eligible ? actBtn('approve', r.id, 'Approve', 'background:#d4f4e0;color:#0e7a35;') : actBtn('revoke', r.id, 'Revoke', 'background:#fff0cc;color:#996600;');
+          btns += ' ' + actBtn('portal', r.id, r.qrToken ? 'Reissue QR' : 'Issue QR', 'background:#eee;color:#444;') + ' ' + actBtn('purok', r.id, 'Purok', 'background:#eef5e8;color:#2d5a1b;');
+        }
+        if (r.eligible && !claimed && canClaim) btns += ' ' + actBtn('mark', r.id, 'Distribute', '', 'mk');
+        if (isAdmin) btns += ' ' + actBtn('del', r.id, 'Delete', '', 'dl');
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.65rem;color:var(--text-muted);">' + esc(r.purok || '') + '</span></td>' +
+          '<td style="text-align:center;">' + (r.familySize || 1) + '</td><td>' + vst + '</td><td>' + idCell + '</td><td>' + eligCell + '</td><td>' + statusBadge + '</td>' +
+          '<td>' + esc(r.contact || '—') + '</td><td>' + fmtDate(r.registeredAt) + '</td><td style="white-space:nowrap;">' + btns + '</td></tr>';
+      }).join('');
+    }
+
+    // ── ID verification modal ────────────────────
+    function openIdModal(id) {
+      var r = allResidents.find(function (x) { return x.id === id; }); if (!r) return;
+      currentModalResId = id;
+      $('modalName').textContent = r.name || '—';
+      $('modalIdType').textContent = r.idType || '— (not specified)';
+      $('modalCategory').textContent = VSTATUS[r.vulnerabilityStatus] || 'None';
+      $('modalIdStatus').textContent = r.idVerified ? '[✓] Verified' : (r.idPhoto ? 'Photo Submitted — Pending Review' : 'Pending In-Person Verification');
+      $('modalVerifyBtn').textContent = r.idVerified ? 'Already Verified' : 'Mark ID as Verified';
+      $('modalVerifyBtn').disabled = !!r.idVerified;
+
+      var imgWrap = $('modalIdImgWrap');
+      var img = $('modalIdImg');
+      var link = $('modalIdImgLink');
+      var rejBtn = $('modalRejectBtn');
+      var instr = $('modalInstr');
+
+      if (r.idPhoto) {
+        if (imgWrap) imgWrap.style.display = 'block';
+        if (img) img.src = r.idPhoto;
+        if (link) link.href = r.idPhoto;
+        if (rejBtn) rejBtn.style.display = r.idVerified ? 'none' : 'inline-block';
+        if (instr) instr.innerHTML = 'Review the uploaded ID photo below. Confirm the <strong>name and address</strong> match this resident record before verifying.';
+      } else {
+        if (imgWrap) imgWrap.style.display = 'none';
+        if (rejBtn) rejBtn.style.display = 'none';
+        if (instr) instr.innerHTML = 'Resident has not uploaded a photo. Ask resident to present the <strong>original ' + esc(r.idType || 'ID') + '</strong> in person, then mark it verified.';
+      }
+
+      $('idModal').classList.add('open');
+    }
+    $('modalCloseBtn').addEventListener('click', function () { $('idModal').classList.remove('open'); });
+    $('idModal').addEventListener('click', function (e) { if (e.target === this) this.classList.remove('open'); });
+    $('modalVerifyBtn').addEventListener('click', function () {
+      if (!currentModalResId) return;
+      run('Verifying ID...', function () { return markIdVerified(currentModalResId); }, function () {
+        var r = allResidents.find(function (x) { return x.id === currentModalResId; });
+        if (r) { r.idVerified = true; r.idPhotoStatus = 'verified'; }
+        renderResidents();
+        $('idModal').classList.remove('open');
+      });
+    });
+    var rejBtnEl = $('modalRejectBtn');
+    if (rejBtnEl) {
+      rejBtnEl.addEventListener('click', function () {
+        if (!currentModalResId) return;
+        var reason = prompt('Reason for rejecting ID photo (e.g. Blurry photo, expired ID, name does not match):', 'Malabo o hindi mabasa ang litrato ng ID');
+        if (!reason) return;
+        run('Rejecting ID photo...', function () { return rejectIdPhoto(currentModalResId, reason); }, function () {
+          var r = allResidents.find(function (x) { return x.id === currentModalResId; });
+          if (r) { r.idPhotoStatus = 'rejected'; r.idPhotoRejectReason = reason; }
+          renderResidents();
+          $('idModal').classList.remove('open');
+        });
+      });
+    }
+
+    // ── Change purok modal ───────────────────────────────────
+    var purokEditId = null;
+    $('purokCancel').addEventListener('click', function () { $('purokModal').classList.remove('open'); purokEditId = null; });
+    $('purokSave').addEventListener('click', function () {
+      var id = purokEditId; if (!id) return; var v = $('purokSelect').value;
+      run('Saving...', function () { return updateResidentPurok(id, v); }, function () { $('purokModal').classList.remove('open'); purokEditId = null; });
+    });
+
+    // ── Portal access modal ──────────────────────────────────
+    $('portalCloseBtn').addEventListener('click', function () { $('portalModal').classList.remove('open'); });
+
+    // ── Claim result messages (shared by scanner + manual button) ──
+    function claimMessage(res) {
+      var n = res.resident ? esc(res.resident.name) : '', ev = res.event ? esc(res.event.title) : '';
+      switch (res.status) {
+        case 'ok': var its = (res.items || []).map(function (i) { return esc(i.name) + ' ×' + i.qty; }).join(', ');
+          return { type: 'ok', html: '✅ Distributed to <strong>' + n + '</strong> — ' + esc(res.resident.address) + (its ? ' | ' + its : ''), text: 'Distributed to ' + res.resident.name };
+        case 'duplicate': return { type: 'dup', html: '⚠️ <strong>' + n + '</strong> already claimed for “' + ev + '”' + (res.claim && res.claim.at ? ' on ' + fmtDate(res.claim.at) : '') + '.', text: res.resident.name + ' already claimed for this event.' };
+        case 'revoked':   return { type: 'err', html: '🚫 <strong>' + n + '</strong> has been revoked.', text: 'Resident was revoked.' };
+        case 'ineligible':return { type: 'err', html: '⏳ <strong>' + n + '</strong> is not yet approved. Ask an admin to approve first.', text: 'Resident is not approved.' };
+        case 'noid':      return { type: 'err', html: '🪪 <strong>' + n + '</strong>’s ID is not verified yet. Verification is required.', text: 'ID not verified.' };
+        case 'wronggroup':return { type: 'err', html: '[Target Beneficiary Mismatch] <strong>' + n + '</strong> belongs to category <em>' + esc(res.resident.vulnerabilityStatus || 'regular') + '</em>, but this event is designated specifically for <strong>' + esc(res.event.targetGroup) + '</strong>.', text: 'Beneficiary group mismatch.' };
+        case 'wrongpurok': return { type: 'err', html: '[Purok Mismatch] <strong>' + n + '</strong> is from <em>' + esc(res.resident.purok || res.resident.address) + '</em>, but this event is designated for <strong>' + esc(res.event.targetPurok) + '</strong>.', text: 'Purok mismatch.' };
+        case 'stock':     return { type: 'err', html: '📦 Not enough stock of <strong>' + esc(res.item ? res.item.name : 'an item') + '</strong>. Nothing was recorded.', text: 'Not enough stock. Nothing was recorded.' };
+        case 'eventclosed': return { type: 'err', html: '⏸ The event “' + ev + '” is not ongoing. Start it in Events first.', text: 'Event is not ongoing.' };
+        case 'noevent':   return { type: 'err', html: '⚠️ Select a distribution event first.', text: 'Select a distribution event first.' };
+        case 'notfound':  return { type: 'err', html: '❌ Resident not found.', text: 'Resident not found.' };
+        case 'denied':    return { type: 'err', html: '⛔ The database rejected this claim (event closed or resident no longer eligible). Stock was restored.', text: 'Claim rejected. Stock restored.' };
+        default:          return { type: 'err', html: '❌ The result is uncertain (connection problem). Scan again — it is safe, nothing is counted twice.', text: 'Uncertain result. Try again; it is safe.' };
+      }
+    }
+
+    // ── Delegated button actions (no inline onclick; ids are never put into JS strings) ──
+    document.addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-act]') : null; if (!t) return;
+      var act = t.dataset.act, id = t.dataset.id;
+      if (act === 'verify') return openIdModal(id);
+      if (act === 'approveId') {
+        return run('Verifying ID...', function () { return markIdVerified(id); }, function () {
+          var r = allResidents.find(function (x) { return x.id === id; });
+          if (r) { r.idVerified = true; r.idPhotoStatus = 'verified'; }
+          renderResidents();
+        });
+      }
+      if (act === 'rejectPhoto') {
+        var reason = prompt('Reason for rejecting ID photo (e.g. Blurry photo, expired ID):', 'Malabo o hindi mabasa ang litrato ng ID');
+        if (!reason) return;
+        return run('Rejecting ID photo...', function () { return rejectIdPhoto(id, reason); }, function () {
+          var r = allResidents.find(function (x) { return x.id === id; });
+          if (r) { r.idPhotoStatus = 'rejected'; r.idPhotoRejectReason = reason; }
+          renderResidents();
+        });
+      }
+      if (act === 'approve') return run('Approving...', function () { return approveResident(id); });
+      if (act === 'revoke') { if (!confirm('Revoke eligibility for this resident?')) return; return run('Revoking...', function () { return revokeResident(id); }); }
+      if (act === 'del') { if (!confirm('Delete this resident? This cannot be undone.')) return; return run('Deleting...', function () { return deleteResident(id); }); }
+      if (act === 'purok') {
+        var pr = allResidents.find(function (x) { return x.id === id; }); if (!pr) return;
+        purokEditId = id; $('purokModalSub').textContent = pr.name + ' — currently ' + (purokOf(pr) || (pr.purok ? pr.purok + ' (not a valid purok)' : 'not set'));
+        var sel = $('purokSelect'); sel.innerHTML = PUROK_OPTIONS.map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('');
+        if (PUROK_OPTIONS.indexOf(purokOf(pr)) !== -1) sel.value = purokOf(pr);
+        $('purokModal').classList.add('open'); return;
+      }
+      if (act === 'portal') {
+        var r = allResidents.find(function (x) { return x.id === id; }); if (!r) return;
+        if (!confirm('Issue new QR access for ' + r.name + '? Their current QR code will stop working. They can get the new one with their full name and registered mobile number.')) return;
+        return run('Issuing access...', function () { return issuePortalAccess(r); }, function (res) {
+          $('portalModalSub').textContent = r.name;
+          $('portalModalMsg').textContent = res.recoverable ? 'A new QR code was issued and the old one no longer works. The resident opens “Find My QR Code” and enters their full name and registered mobile number to get it.' : 'A new QR code was issued, but this household has no valid mobile number on file, so it cannot be recovered online. Correct the number first, then reissue.';
+          $('portalModal').classList.add('open');
+        });
+      }
+      if (act === 'mark') {
+        if (!activeEventId) return alert('Select a distribution event first.');
+        if (!confirm('Record distribution for this household in “' + (activeEvent() ? activeEvent().title : '') + '”?')) return;
+        return run('Recording...', function () { return claimRelief(activeEventId, id); }, function (res) { alert(claimMessage(res).text); });
+      }
+      if (act === 'restock') {
+        var q = prompt('Quantity to add to stock:'); if (q === null) return;
+        var it = allInventory.find(function (x) { return x.id === id; }), newExp = '';
+        if (it && (it.category === 'food' || it.category === 'medicine' || it.expirationDate)) {
+          var ep = prompt('Expiration date of the restocked items (YYYY-MM-DD), or leave blank to keep the current one (' + (it.expirationDate || 'none') + '):', it.expirationDate || '');
+          if (ep === null) return; newExp = (ep || '').trim();
+          if (newExp && cleanExpiry(newExp) === null) return alert('Enter a valid expiration date, e.g. 2026-12-31.');
+        }
+        return run('Updating stock...', function () { return restockInventory(id, q, newExp); });
+      }
+      if (act === 'editInv') {
+        var ei = allInventory.find(function (x) { return x.id === id; }); if (!ei) return;
+        invEditId = id; var est = expiryStatusOf(ei);
+        $('invEditSub').textContent = ei.name; $('invEditName').value = ei.name || ''; $('invEditCat').value = ei.category || 'other'; $('invEditUnit').value = ei.unit || ''; $('invEditExpiry').value = ei.expirationDate || '';
+        $('invEditInfo').textContent = 'Stock: ' + ei.remainingQty + ' of ' + ei.totalQty + ' ' + (ei.unit || '') + ' · Status: ' + ({ expired: 'Expired', expiring: 'Expiring Soon', good: 'Good', none: 'No expiry date' })[est.status];
+        $('invEditModal').classList.add('open'); return;
+      }
+      if (act === 'delInv') { if (!confirm('Remove this item from inventory?')) return; return run('Removing...', function () { return deleteInventoryItem(id); }); }
+      if (act === 'evtStatus') return run('Updating...', function () { return updateEventStatus(id, t.dataset.status); });
+      if (act === 'delEvt') { if (!confirm('Delete this event?')) return; return run('Deleting...', function () { return deleteEvent(id); }); }
+      if (act === 'editAnn') {
+        var a = allAnnouncements.find(function (x) { return x.id === id; }); if (!a) return;
+        var nt = prompt('Title:', a.title); if (nt === null) return;
+        var nb = prompt('Message:', a.body); if (nb === null) return;
+        return run('Saving...', function () { return updateAnnouncement(id, nt, nb); });
+      }
+      if (act === 'editEvt') return openEventEdit(id);
+      if (act === 'delAnn') { if (!confirm('Delete this announcement?')) return; return run('Deleting...', function () { return deleteAnnouncement(id); }); }
+      if (act === 'reqApprove') { var sel = document.querySelector('select[data-req-role="' + id + '"]'); return run('Approving...', function () { return approveStaffRequest(id, sel ? sel.value : 'staff'); }, renderUsers); }
+      if (act === 'reqReject') { if (!confirm('Reject this request?')) return; return run('Rejecting...', function () { return rejectStaffRequest(id); }, renderUsers); }
+      if (act === 'delUser') { if (!confirm('Remove access for “' + t.dataset.name + '”?')) return; return run('Removing...', function () { return removeStaff(id); }, renderUsers); }
+      if (act === 'resetPass') {
+        var np = prompt('Enter new password for “' + t.dataset.name + '” (minimum 8 characters):');
+        if (!np) return;
+        if (np.length < 8) return alert('Password must be at least 8 characters.');
+        return run('Updating password...', function () { return resetStaffPassword(id, np); }, function () { alert('Password updated for ' + t.dataset.name); });
+      }
+      if (act === 'releaseOrphan') return run('Releasing...', function () { return releaseOrphan(id, t.dataset.key, t.dataset.name, parseInt(t.dataset.qty, 10)); }, renderOrphans);
+    });
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t && t.dataset && t.dataset.roleUid) {
+        run('Updating role...', function () { return updateStaffRole(t.dataset.roleUid, t.value); }, renderUsers);
+      }
+    });
+
+    // Approve All (only residents who are still pending; approved, revoked and ID-rejected ones are never touched)
+    var bulkBtn = $('bulkApproveBtn');
+    if (bulkBtn) bulkBtn.addEventListener('click', function () {
+      if (bulkBtn.disabled) return;
+      var mode = $('bulkApproveMode').value;
+      var fns = { all: function () { return true; }, vulnerable: function (r) { return r.vulnerabilityStatus !== 'none'; } };
+      ['indigent', 'pwd', 'senior', 'disaster'].forEach(function (c) { fns[c] = function (r) { return r.vulnerabilityStatus === c; }; });
+      var pending = allResidents.filter(function (r) { return isPendingApproval(r) && fns[mode](r); });
+      var needId = pending.filter(function (r) { return !r.idVerified; }).length;
+      if (!pending.length) return alert('There are no pending residents to approve. (Approved, revoked and ID-rejected residents are never processed again.)');
+      var msg = 'APPROVE ALL: approve ' + pending.length + ' pending resident' + (pending.length === 1 ? '' : 's') + ' now?';
+      msg += '\n\nResidents whose ID is not yet verified will be skipped if ID verification is required in the Eligibility settings.';
+      msg += '\nAlready approved, revoked or ID-rejected residents are not affected.';
+      if (!confirm(msg)) return;
+      bulkBtn.disabled = true;
+      run('Approving residents...', function () { return bulkApprove(fns[mode]); }, function (r) {
+        bulkBtn.disabled = false;
+        if (!r.approved && !r.skipped) return alert('No residents were approved — nobody was pending any more (someone may have just processed them).');
+        alert('✅ Success: ' + r.approved + ' resident' + (r.approved === 1 ? '' : 's') + ' approved.' + (r.skipped ? '\n' + r.skipped + ' skipped because their ID is not verified yet.' : ''));
+      });
+      setTimeout(function () { bulkBtn.disabled = false; }, 15000);   // never leave the button locked if a request hangs
+    });
+
+    // ═══ SCANNER ═══
+    function renderScanEventInfo() {
+      var wrap = $('invCheckboxes'), badge = $('selItemsBadge'); if (!wrap) return;
+      var ev = activeEvent();
+      if (!ev) { wrap.innerHTML = '<p style="font-size:.78rem;color:var(--text-muted);font-style:italic;">No distribution event selected. An admin must create one in Events.</p>'; badge.textContent = '0 items'; return; }
+      var items = Object.keys(ev.items || {}).map(function (k) { return { id: k, i: ev.items[k] }; });
+      badge.textContent = items.length + ' items';
+      var warn = ev.status !== 'ongoing' ? '<div style="background:#fff3cd;color:#7a5a00;border-radius:8px;padding:7px 11px;font-size:.74rem;font-weight:700;margin-bottom:8px;">⏸ This event is “' + esc(ev.status) + '”. Scanning works only while it is ongoing' + (isAdmin ? ' (Events → ▶ Start).' : '. Ask an admin to start it.') + '</div>' : '';
+      wrap.innerHTML = warn + (items.length ? items.map(function (x) {
+        var inv = allInventory.find(function (v) { return v.id === x.id; });
+        var left = inv ? inv.remainingQty : 0, ok = left >= x.i.qty;
+        return '<span style="display:inline-flex;gap:7px;margin:4px 8px 4px 0;background:' + (ok ? '#e8f5e0' : '#ffe8e8') + ';border-radius:8px;padding:5px 11px;font-size:.75rem;font-weight:700;color:var(--g2);">' +
+          esc(x.i.name) + ' ×' + x.i.qty + ' ' + esc(x.i.unit) + ' <span style="font-weight:600;color:' + (ok ? 'var(--text-muted)' : '#cc2200') + ';">(stock ' + left + ')</span></span>';
+      }).join('') : '<p style="font-size:.78rem;color:var(--text-muted);font-style:italic;">This event has no items.</p>');
+    }
+    $('startBtn').addEventListener('click', startScan);
+    $('stopBtn').addEventListener('click', stopScan);
+    function setScanButtons(on) { $('startBtn').style.display = on ? 'none' : 'inline-flex'; $('stopBtn').style.display = on ? 'inline-flex' : 'none'; }
+    function startScan() {
+      if (scanning) return;
+      if (typeof Html5Qrcode === 'undefined') return showScanRes('❌ The scanner library did not load. Reload the page.', 'err');
+      if (!window.isSecureContext) return showScanRes('❌ The camera only works on a secure (https) page.', 'err');
+      Html5Qrcode.getCameras().then(function (cams) {
+        if (!cams || !cams.length) throw { name: 'NoCamera' };
+        qrScanner = new Html5Qrcode('qr-reader');
+        return qrScanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, onQRScanned);
+      }).then(function () { scanning = true; setScanButtons(true); })
+        .catch(function (err) {
+          var n = (err && (err.name || err)) + '';
+          var m = /NotAllowed|Permission/i.test(n) ? 'Camera permission was denied. Allow camera access in your browser settings.'
+                : /NoCamera|NotFound/i.test(n) ? 'No camera was found on this device.'
+                : /NotReadable|InUse/i.test(n) ? 'The camera is being used by another app.' : 'Could not start the camera.';
+          showScanRes('❌ ' + m, 'err');
+        });
+    }
+    function stopScan() {
+      if (!scanning || !qrScanner) return;
+      qrScanner.stop().then(function () { qrScanner.clear(); scanning = false; setScanButtons(false); }).catch(function (e) { console.error(e); });
+    }
+    function resumeScanner() { setTimeout(function () { if (qrScanner && scanning) { try { qrScanner.resume(); } catch (e) {} } }, 2500); }
+
+    function resolveResidentFromQR(text) {
+      var t = String(text || '').trim();
+      if (/^RT1:[0-9a-f]{32}$/.test(t)) return getResidentByToken(t.slice(4));
+      if (ACCEPT_LEGACY_QR) {
+        try { var d = JSON.parse(t); if (d && typeof d.id === 'string' && /^[A-Za-z0-9_]{3,60}$/.test(d.id)) return getResidentById(d.id); } catch (e) {}
+      }
+      return Promise.resolve(null);
+    }
+    function onQRScanned(text) {
+      var ts = Date.now();
+      if (scanBusy || (text === lastText && ts - lastTextAt < 4000)) return; // ignore repeated scan events
+      scanBusy = true; lastText = text; lastTextAt = ts;
+      if (qrScanner) { try { qrScanner.pause(); } catch (e) {} }
+      resolveResidentFromQR(text).then(function (r) {
+        if (!r) { showScanRes('⚠️ Unknown or invalid QR code.', 'err'); return; }
+        if (!activeEventId) { showScanRes('⚠️ Select a distribution event first.', 'err'); return; }
+        return claimRelief(activeEventId, r.id).then(function (res) {
+          var m = claimMessage(res); showScanRes(m.html, m.type);
+          if (res.resident) pushSessionScan(res);
+        });
+      }).catch(function (e) { console.error(e); showScanRes('❌ ' + errText(e), 'err'); })
+        .then(function () { scanBusy = false; resumeScanner(); });
+    }
+    function showScanRes(msg, type) { var el = $('scRes'); el.innerHTML = msg; el.className = 'sr2 ' + type; el.style.display = 'block'; clearTimeout(el._t); el._t = setTimeout(function () { el.style.display = 'none'; }, 8000); }
+    function pushSessionScan(res) {
+      sessionScans.unshift({ res: res, time: new Date().toISOString() });
+      $('sessionBadge').textContent = sessionScans.length + ' scans';
+      $('scanTbody').innerHTML = sessionScans.map(function (s, i) {
+        var its = s.res.items && s.res.items.length ? s.res.items.map(function (it) { return it.name + ' ×' + it.qty; }).join(', ') : '—';
+        var b = s.res.status === 'ok' ? '<span class="ba bok">✅ Distributed</span>' : s.res.status === 'duplicate' ? '<span class="ba bdu">⚠️ Duplicate</span>' : '<span class="ba ber">⛔ ' + esc(s.res.status) + '</span>';
+        return '<tr class="' + (i === 0 ? 'snw' : '') + '"><td>' + (i + 1) + '</td><td><strong>' + esc(s.res.resident.name) + '</strong></td><td>' + esc(s.res.resident.address) + '</td><td style="font-size:.72rem;">' + esc(its) + '</td><td>' + b + '</td><td>' + fmtDate(s.time) + '</td></tr>';
+      }).join('');
+    }
+
+    // ═══ INVENTORY ═══
+    var invEditId = null;
+    $('invEditCancel').addEventListener('click', function () { $('invEditModal').classList.remove('open'); invEditId = null; });
+    $('invEditSave').addEventListener('click', function () {
+      var id = invEditId; if (!id) return;
+      var f = { name: $('invEditName').value, category: $('invEditCat').value, unit: $('invEditUnit').value, expirationDate: $('invEditExpiry').value };
+      if (!f.name.trim() || !f.unit.trim()) return alert('Item name and unit are required.');
+      if (cleanExpiry(f.expirationDate) === null) return alert('Enter a valid expiration date.');
+      var result = null;
+      run('Saving...', function () { return updateInventoryItem(id, f).then(function (r) { result = r; }); }, function () {
+        $('invEditModal').classList.remove('open'); invEditId = null; if (result && !result.changed.length) alert('No changes to save.');
+      });
+    });
+    var currentInvFilter = 'all';
+    var invBtn = $('invAddBtn');
+    if (invBtn) invBtn.addEventListener('click', function () {
+      var name = $('invName').value.trim(), qty = $('invQty').value;
+      if (!name || !(parseInt(qty, 10) >= 1)) return alert('Please fill in item name and a quantity of at least 1.');
+      var expiry = $('invExpiry') ? $('invExpiry').value : '';
+      if (cleanExpiry(expiry) === null) return alert('Enter a valid expiration date.');
+      run('Adding...', function () {
+        return addInventoryItem(name, $('invCat').value, qty, $('invUnit').value, expiry);
+      }, function () {
+        $('invName').value = ''; $('invQty').value = '100'; if ($('invExpiry')) $('invExpiry').value = '';
+      });
+    });
+
+    var INV_FILTERS = ['invFilterAll', 'invFilterLow', 'invFilterExpiring', 'invFilterExpired', 'invFilterGood'];
+    INV_FILTERS.forEach(function (fid) {
+      var btn = $(fid);
+      if (btn) {
+        btn.addEventListener('click', function () {
+          currentInvFilter = btn.dataset.invFilter;
+          INV_FILTERS.forEach(function (x) {
+            var b = $(x); if (b) b.classList.remove('active');
+          });
+          btn.classList.add('active');
+          renderInventory();
+        });
+      }
+    });
+
+    function renderInventory() {
+      var tbody = $('invTbody'), badge = $('invBadge'); if (!tbody) return;
+      badge.textContent = allInventory.length + ' items';
+
+      // Stock + expiry KPI metrics
+      var totalCount = allInventory.length, lowCount = 0, expiringCount = 0, expiredCount = 0;
+      allInventory.forEach(function (it) {
+        var pct = it.totalQty > 0 ? (it.remainingQty / it.totalQty) : 0;
+        if (pct <= 0.2 || it.remainingQty === 0) lowCount++;
+        var es = expiryStatusOf(it); if (es.status === 'expiring') expiringCount++; if (es.status === 'expired') expiredCount++;
+      });
+      if ($('statInvTotal')) $('statInvTotal').textContent = totalCount;
+      if ($('statInvLow')) $('statInvLow').textContent = lowCount;
+      if ($('statInvExpiring')) $('statInvExpiring').textContent = expiringCount;
+      if ($('statInvExpired')) $('statInvExpired').textContent = expiredCount;
+
+      var filtered = allInventory.slice();
+      if (currentInvFilter === 'low') {
+        filtered = filtered.filter(function (it) {
+          var pct = it.totalQty > 0 ? (it.remainingQty / it.totalQty) : 0;
+          return pct <= 0.2 || it.remainingQty === 0;
+        });
+      } else if (['expiring', 'expired', 'good'].indexOf(currentInvFilter) !== -1) {
+        filtered = filtered.filter(function (it) { return expiryStatusOf(it).status === currentInvFilter; });
+      }
+
+      if (!filtered.length) { tbody.innerHTML = '<tr class="es"><td colspan="9">No inventory items matching filter.</td></tr>'; return; }
+      tbody.innerHTML = filtered.map(function (item, i) {
+        var pct = item.totalQty > 0 ? Math.round((item.remainingQty / item.totalQty) * 100) : 0;
+        var sc = pct > 50 ? 'bok' : pct > 20 ? 'bdu' : 'ber', sl = pct > 50 ? '[Good]' : pct > 20 ? '[Low]' : '[Critical]';
+        var es = expiryStatusOf(item), EXL = { expired: 'Expired', expiring: 'Expiring Soon', good: 'Good', none: 'No expiry date' };
+        var expCell = '<span class="exp-badge ' + es.status + '">' + EXL[es.status] + '</span>' + (es.status === 'none' ? '' : '<span class="exp-date">' + esc(item.expirationDate) + (es.status === 'expired' ? ' · ' + Math.abs(es.days) + 'd ago' : ' · ' + es.days + 'd left') + '</span>');
+        var acts = isAdmin ? actBtn('restock', item.id, '+ Restock', 'background:#d4f4e0;color:#0e7a35;') + ' ' + actBtn('editInv', item.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('delInv', item.id, 'Delete', '', 'dl') : '<span style="font-size:.68rem;color:var(--text-muted);">view only</span>';
+
+        return '<tr class="' + (es.status === 'expired' ? 'row-expired' : es.status === 'expiring' ? 'row-expiring' : '') + '"><td>' + (i + 1) + '</td><td><strong>' + esc(item.name) + '</strong></td><td>' + esc(item.category) + '</td><td>' + item.totalQty + '</td><td><strong>' + item.remainingQty + '</strong></td><td>' + esc(item.unit) + '</td><td><span class="ba ' + sc + '">' + sl + ' (' + pct + '%)</span></td><td>' + expCell + '</td><td>' + acts + '</td></tr>';
+      }).join('');
+    }
+    function renderMovements() {
+      if (!isAdmin) return;
+      var tbody = $('movTbody'); if (!tbody) return;
+      getStockMovements(40).then(function (list) {
+        $('movBadge').textContent = list.length;
+        if (!list.length) { tbody.innerHTML = '<tr class="es"><td colspan="6">No movements yet.</td></tr>'; return; }
+        var tl = { in: '[In] Added', out: '[Out] Distributed', release: '[Release] Restored', adjust: '[Adjust]', delete: '[Del] Removed' };
+        tbody.innerHTML = list.map(function (m) { return '<tr><td>' + fmtDate(m.at) + '</td><td>' + esc(m.itemName) + '</td><td>' + (tl[m.type] || esc(m.type)) + '</td><td>' + m.qty + '</td><td style="font-size:.7rem;">' + esc(m.ref) + '</td><td>' + esc(m.by) + '</td></tr>'; }).join('');
+      }).catch(function (e) { console.error(e); });
+    }
+
+    // ═══ EVENTS ═══
+    var evtDate = $('evtDate'); if (evtDate) evtDate.valueAsDate = new Date();
+    function renderEvtItemsForm() {
+      var wrap = $('evtItemsList'); if (!wrap) return;
+      wrap.querySelectorAll('input[data-inv]').forEach(function (i) { evtQtyDraft[i.dataset.inv] = i.value; });
+      if (!allInventory.length) { wrap.innerHTML = '<span style="grid-column:span 2;font-weight:600;font-style:italic;color:var(--text-muted);">Add inventory items first.</span>'; return; }
+      wrap.innerHTML = allInventory.map(function (i) {
+        return '<span>' + esc(i.name) + ' <small style="color:var(--text-muted);">(' + esc(i.unit) + ', stock: ' + i.remainingQty + (i.expirationDate ? ' | Exp: ' + esc(i.expirationDate) + (expiryStatusOf(i).status === 'expired' ? ' — EXPIRED' : '') : '') + ')</small></span><input class="dash-input" type="number" min="0" max="1000" data-inv="' + esc(i.id) + '" value="' + esc(evtQtyDraft[i.id] || 0) + '"/>';
+      }).join('');
+    }
+    function toggleEvtItems() { $('evtItemsWrap').style.display = $('evtCat').value === 'distribution' ? 'block' : 'none'; }
+    $('evtCat').addEventListener('change', toggleEvtItems); toggleEvtItems();
+
+    // "All" and the individual boxes stay in step: All checks/unchecks everything; ticking every box ticks All; unticking one unticks All.
+    // The hidden input holds 'all' (when All is ticked), a comma list, or '' (nothing chosen).
+    function checklistParts(wrapId, allVal) {
+      var wrap = $(wrapId); if (!wrap) return null;
+      var boxes = Array.prototype.slice.call(wrap.querySelectorAll('input[type="checkbox"]'));
+      return { wrap: wrap, all: boxes.filter(function (c) { return c.value === allVal; })[0], opts: boxes.filter(function (c) { return c.value !== allVal; }) };
+    }
+    function updateChecklistHidden(wrapId, allVal, inputId) {
+      var P = checklistParts(wrapId, allVal), h = $(inputId); if (!P || !h) return;
+      var chosen = P.opts.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      h.value = (P.all && P.all.checked) || (P.opts.length && chosen.length === P.opts.length) ? allVal : chosen.join(',');
+    }
+    function syncChecklist(wrapId, allVal, inputId) {
+      var P = checklistParts(wrapId, allVal); if (!P) return;
+      P.wrap.addEventListener('change', function (e) {
+        if (!e.target || e.target.type !== 'checkbox') return;
+        var Q = checklistParts(wrapId, allVal);
+        if (e.target.value === allVal) Q.opts.forEach(function (c) { c.checked = Q.all.checked; });
+        else if (Q.all) Q.all.checked = Q.opts.every(function (c) { return c.checked; });
+        updateChecklistHidden(wrapId, allVal, inputId);
+      });
+      updateChecklistHidden(wrapId, allVal, inputId);
+    }
+    /** Pre-fills a checklist from a stored value ('all' or 'Purok 1,Purok 2'). */
+    function setChecklist(wrapId, allVal, inputId, stored) {
+      var P = checklistParts(wrapId, allVal); if (!P) return;
+      var list = String(stored || 'all').split(',').map(function (x) { return x.trim(); }).filter(Boolean), isAll = !list.length || list.indexOf(allVal) !== -1;
+      P.opts.forEach(function (c) { c.checked = isAll || list.indexOf(c.value) !== -1; });
+      if (P.all) P.all.checked = P.opts.every(function (c) { return c.checked; });
+      updateChecklistHidden(wrapId, allVal, inputId);
+    }
+    syncChecklist('evtTargetGroupsWrap', 'all', 'evtTargetGroup');
+    syncChecklist('evtTargetPuroksWrap', 'all', 'evtTargetPurok');
+    syncChecklist('evtEditTargetGroupsWrap', 'all', 'evtEditTargetGroup');
+    syncChecklist('evtEditTargetPuroksWrap', 'all', 'evtEditTargetPurok');
+
+    function resetChecklist(wrapId, allVal, inputId) { setChecklist(wrapId, allVal, inputId, 'all'); }
+
+    $('evtAddBtn').addEventListener('click', function () {
+      var title = $('evtTitle').value.trim(), cat = $('evtCat').value, date = $('evtDate').value;
+      var targetG = $('evtTargetGroup') ? $('evtTargetGroup').value : 'all';
+      var targetP = $('evtTargetPurok') ? $('evtTargetPurok').value : 'all';
+      if (!title || !date) return alert('Please fill in at least the Event Title and Date.');
+      if (!targetG || !targetP) return alert('Select at least one target beneficiary group and one purok (or tick All).');
+      var items = null;
+      if (cat === 'distribution') {
+        items = {};
+        $('evtItemsList').querySelectorAll('input[data-inv]').forEach(function (inp) {
+          var q = parseInt(inp.value, 10), inv = allInventory.find(function (v) { return v.id === inp.dataset.inv; });
+          if (q > 0 && inv) items[inv.id] = { name: inv.name, unit: inv.unit, qty: Math.min(q, 1000) };
+        });
+        if (!Object.keys(items).length) return alert('Enter a quantity (1 or more) for at least one item.');
+      }
+      run('Posting event...', function () {
+        return addEvent(title, $('evtDesc').value, cat, date, $('evtTime').value, $('evtLocation').value, items, targetG, targetP);
+      }, function () {
+        ['evtTitle', 'evtDesc', 'evtLocation', 'evtTime'].forEach(function (id) { $(id).value = ''; });
+        resetChecklist('evtTargetGroupsWrap', 'all', 'evtTargetGroup');
+        resetChecklist('evtTargetPuroksWrap', 'all', 'evtTargetPurok');
+        evtQtyDraft = {}; renderEvtItemsForm();
+      });
+    });
+    function setEvtFilterActive(activeId) {
+      ['evtFilterAll', 'evtFilterUp', 'evtFilterDone'].forEach(function (id) { var b = $(id); if (b) { b.style.background = ''; b.style.color = ''; } });
+      var ab = $(activeId); if (ab) { ab.style.background = 'var(--g4)'; ab.style.color = '#fff'; }
+    }
+    $('evtFilterAll').addEventListener('click', function () { evtFilter = 'all'; setEvtFilterActive('evtFilterAll'); renderEvents(); });
+    $('evtFilterUp').addEventListener('click', function () { evtFilter = 'upcoming'; setEvtFilterActive('evtFilterUp'); renderEvents(); });
+    $('evtFilterDone').addEventListener('click', function () { evtFilter = 'completed'; setEvtFilterActive('evtFilterDone'); renderEvents(); });
+
+    var VSTATUS_LABELS_FULL = { all: 'All Residents', none: 'Regular Residents', senior: 'Senior Citizens', indigent: 'Indigent / 4Ps', pwd: 'PWD', disaster: 'Disaster-Affected' };
+    function fmtTargetGroups(str) {
+      if (!str || str === 'all') return 'All Residents';
+      var parts = str.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!parts.length || parts.indexOf('all') !== -1) return 'All Residents';
+      return parts.map(function (p) { return VSTATUS_LABELS_FULL[p] || p; }).join(', ');
+    }
+    var editingEvt = null;
+    function openEventEdit(id) {
+      var e = allEvents.find(function (x) { return x.id === id; }); if (!e) return; editingEvt = id;
+      $('evtEditSub').textContent = e.title; $('evtEditTitle').value = e.title || ''; $('evtEditDate').value = e.eventDate || ''; $('evtEditTime').value = e.eventTime || '';
+      $('evtEditLoc').value = e.location || ''; $('evtEditDesc').value = e.description || '';
+      setChecklist('evtEditTargetGroupsWrap', 'all', 'evtEditTargetGroup', e.targetGroup);     // saved targets are shown exactly as stored
+      setChecklist('evtEditTargetPuroksWrap', 'all', 'evtEditTargetPurok', e.targetPurok);
+      $('evtEditModal').classList.add('open');
+    }
+    $('evtEditCancel').addEventListener('click', function () { $('evtEditModal').classList.remove('open'); editingEvt = null; });
+    $('evtEditSave').addEventListener('click', function () {
+      var id = editingEvt; if (!id) return;
+      var f = { title: $('evtEditTitle').value, eventDate: $('evtEditDate').value, eventTime: $('evtEditTime').value, location: $('evtEditLoc').value, description: $('evtEditDesc').value,
+        targetGroup: $('evtEditTargetGroup').value, targetPurok: $('evtEditTargetPurok').value };
+      if (!f.title.trim() || !f.eventDate) return alert('Please fill in at least the Event Title and Date.');
+      if (!f.targetGroup || !f.targetPurok) return alert('Select at least one target beneficiary group and one purok (or tick All).');
+      var result = null;
+      run('Saving...', function () { return updateEvent(id, f).then(function (r) { result = r; }); }, function () {
+        $('evtEditModal').classList.remove('open'); editingEvt = null;
+        if (!result.changed.length) alert('No changes to save.');
+      });
+    });
+    function fmtTargetPuroks(str) {
+      if (!str || str === 'all') return 'All Puroks';
+      var parts = str.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!parts.length || parts.indexOf('all') !== -1) return 'All Puroks';
+      return parts.join(', ');
+    }
+
+    function renderEvents() {
+      var wrap = $('evtList'), badge = $('evtBadge'); if (!wrap) return;
+      var list = allEvents.slice().reverse();
+      if (evtFilter === 'upcoming')  list = list.filter(function (e) { return e.status === 'upcoming'; });
+      if (evtFilter === 'completed') list = list.filter(function (e) { return e.status === 'completed'; });
+      badge.textContent = list.length + ' events';
+      if (!list.length) { wrap.innerHTML = '<p style="color:var(--text-muted);font-size:.8rem;font-style:italic;">No events found.</p>'; return; }
+      wrap.innerHTML = list.map(function (e) {
+        var dt = new Date(e.eventDate + 'T00:00'), day = dt.getDate(), month = dt.toLocaleString('en-PH', { month: 'short' }), time = e.eventTime ? formatTime12(e.eventTime) : 'All day';
+        var sc = { upcoming: 'evs-upcoming', ongoing: 'evs-ongoing', completed: 'evs-completed', cancelled: 'evs-cancelled' }[e.status] || 'evs-upcoming';
+        var sl = { upcoming: '[Upcoming]', ongoing: '[Ongoing]', completed: '[Completed]', cancelled: '[Cancelled]' }[e.status] || '[Upcoming]';
+        var b = '';
+        function sb(st, label, style) { return '<button class="tbn mk" data-act="evtStatus" data-id="' + esc(e.id) + '" data-status="' + st + '"' + (style ? ' style="' + style + '"' : '') + '>' + label + '</button> '; }
+        if (e.status === 'upcoming') b += sb('ongoing', 'Start') + sb('completed', 'Done', 'background:#e8e8e8;color:#555;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
+        if (e.status === 'ongoing')  b += sb('completed', 'Complete', 'background:#d4f4e0;color:#0e7a35;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
+        b += actBtn('editEvt', e.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + actBtn('delEvt', e.id, 'Delete', '', 'dl');
+        var items = e.items ? '<div style="font-size:.72rem;color:var(--g3);font-weight:700;margin-bottom:6px;">Per household: ' + Object.keys(e.items).map(function (k) { return esc(e.items[k].name) + ' ×' + e.items[k].qty + ' ' + esc(e.items[k].unit); }).join(', ') + '</div>' : '';
+        var tg = fmtTargetGroups(e.targetGroup);
+        var tp = fmtTargetPuroks(e.targetPurok);
+        var targetBadge = '<span class="ba" style="background:#eaf2fd;color:#1e40af;font-weight:700;margin-left:6px;">Target: ' + esc(tg) + ' | ' + esc(tp) + '</span>';
+
+        return '<div class="event-card ev-' + esc(e.category) + '"><div class="event-date-box"><div class="event-date-day">' + day + '</div><div class="event-date-month">' + esc(month) + '</div><div class="event-date-time">' + esc(time) + '</div></div>' +
+          '<div class="event-body"><div class="event-title">[' + esc(e.category.toUpperCase()) + '] ' + esc(e.title) + targetBadge + '</div>' + (e.description ? '<div class="event-desc">' + esc(e.description) + '</div>' : '') + items +
+          '<div class="event-meta"><span>Lugar: ' + esc(e.location) + '</span><span>By: ' + esc(e.postedBy) + '</span><span class="ev-status-badge ' + sc + '">' + sl + '</span></div><div style="margin-top:10px;">' + b + '</div></div></div>';
+      }).join('');
+    }
+
+    // ═══ ANNOUNCEMENTS ═══
+    var currentAnnImage = null;
+    var annImgInput = $('annImageInput');
+    if (annImgInput) {
+      annImgInput.addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        compressImageFile(file, 800, 0.65).then(function (res) {
+          currentAnnImage = res.dataUrl;
+          if ($('annImageName')) $('annImageName').textContent = file.name + ' (' + res.sizeKb + ' KB)';
+          if ($('annImagePreview')) $('annImagePreview').src = res.dataUrl;
+          if ($('annImagePreviewWrap')) $('annImagePreviewWrap').style.display = 'block';
+          if ($('annImageRemoveBtn')) $('annImageRemoveBtn').style.display = 'inline-block';
+        }).catch(function (err) {
+          alert('Could not attach image: ' + err.message);
+        });
+      });
+    }
+    var annImgRemBtn = $('annImageRemoveBtn');
+    if (annImgRemBtn) {
+      annImgRemBtn.addEventListener('click', function () {
+        currentAnnImage = null;
+        if (annImgInput) annImgInput.value = '';
+        if ($('annImageName')) $('annImageName').textContent = 'No picture attached';
+        if ($('annImagePreview')) $('annImagePreview').src = '';
+        if ($('annImagePreviewWrap')) $('annImagePreviewWrap').style.display = 'none';
+        this.style.display = 'none';
+      });
+    }
+
+    $('annPostBtn').addEventListener('click', function () {
+      var title = $('annTitle').value.trim(), body = $('annBody').value.trim();
+      if (!title || !body) return alert('Please fill in title and message.');
+      run('Posting...', function () { return addAnnouncement(title, body, $('annCat').value, currentAnnImage); }, function () {
+        $('annTitle').value = ''; $('annBody').value = '';
+        if (annImgRemBtn) annImgRemBtn.click();
+      });
+    });
+    function renderAnnouncements() {
+      var wrap = $('annListDash'), badge = $('annBadge'); if (!wrap) return;
+      badge.textContent = allAnnouncements.length + ' posts';
+      if (!allAnnouncements.length) { wrap.innerHTML = '<p style="padding:16px 20px;color:var(--text-muted);font-size:.8rem;font-style:italic;">No announcements yet.</p>'; return; }
+      wrap.innerHTML = allAnnouncements.map(function (a) {
+        var imgHtml = a.image ? '<div style="margin-top:8px;"><img src="' + esc(a.image) + '" style="max-height:90px;max-width:150px;object-fit:cover;border-radius:6px;border:1px solid #c8e8a0;cursor:pointer;" onclick="window.open(\'' + esc(a.image) + '\',\'_blank\')" title="Click to view full photo"/></div>' : '';
+        return '<div style="padding:14px 20px;border-bottom:1.5px solid #edf5e0;"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;"><div>' +
+          '<div style="font-size:.85rem;font-weight:800;color:var(--g2);">' + (CATICONS[a.category] || '[Notice]') + ' ' + esc(a.title) + '</div>' +
+          '<div style="font-size:.76rem;color:var(--text-mid);margin-top:4px;line-height:1.5;">' + esc(a.body) + '</div>' +
+          imgHtml +
+          '<div style="font-size:.65rem;color:var(--text-muted);margin-top:5px;">Posted by ' + esc(a.postedBy) + ' · ' + fmtDate(a.createdAt) + '</div></div>' +
+          '<div style="white-space:nowrap;">' + actBtn('editAnn', a.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('delAnn', a.id, 'Delete', '', 'dl') + '</div></div></div>';
+      }).join('');
+    }
+
+    // ═══ INSIGHTS (computed locally; nothing is sent to any outside service) ═══
+    var CHIP_TITLES = { overview: '📊 Distribution Overview', recommend: '💡 Recommendations', risk: '⚠️ At-Risk Households', inventory: '📦 Inventory Analysis', progress: '📈 Progress Report', equity: '⚖️ Equity & Fairness' };
+    var CATS = ['indigent', 'pwd', 'senior', 'disaster', 'none'];
+    var CATLABELS = { indigent: 'Indigent/4Ps', pwd: 'PWD', senior: 'Senior Citizen', disaster: 'Disaster-Affected', none: 'None/Other' };
+    function catStats() {
+      return CATS.map(function (c) {
+        var g = allResidents.filter(function (r) { return r.vulnerabilityStatus === c; });
+        var el = g.filter(function (r) { return r.eligible && !r.revoked; }), sv = g.filter(function (r) { return allClaims[r.id]; });
+        var target = g.filter(function (r) { return (r.eligible && !r.revoked) || allClaims[r.id]; }).length;
+        return { c: c, total: g.length, eligible: el.length, served: sv.length, target: target, pct: target ? Math.round(sv.length / target * 100) : 0, unserved: el.filter(function (r) { return !allClaims[r.id]; }) };
+      });
+    }
+    function insight(key) {
+      var s = computeStats(allResidents, allClaims), ev = activeEvent(), L = [], cs = catStats();
+      var evName = ev ? '“' + ev.title + '”' : '(no event selected)';
+      if (key === 'overview') {
+        L.push('Event: ' + evName); L.push('Households registered: ' + s.total + ' (' + s.totalMembers + ' people)'); L.push('Eligible households: ' + s.eligible);
+        L.push('Served: ' + s.distributed + ' (' + s.pct + '%)'); L.push('Still waiting: ' + s.pending); L.push('Awaiting approval: ' + s.pendingApproval); L.push('IDs verified: ' + s.idVerified + ' of ' + s.total);
+      } else if (key === 'recommend') {
+        if (s.pendingApproval) L.push('• ' + s.pendingApproval + ' households are waiting for approval — review them in Residents.');
+        if (s.total - s.idVerified > 0) L.push('• ' + (s.total - s.idVerified) + ' households have no verified ID. Schedule in-person ID checking at the barangay hall.');
+        cs.filter(function (x) { return x.target > 0 && x.pct < 50; }).forEach(function (x) { L.push('• ' + CATLABELS[x.c] + ' households have only ' + x.pct + '% coverage — prioritise them.'); });
+        var low = allInventory.filter(function (i) { return i.totalQty > 0 && i.remainingQty / i.totalQty <= 0.2; });
+        if (low.length) L.push('• Restock soon: ' + low.map(function (i) { return i.name; }).join(', ') + '.');
+        if (ev && ev.status !== 'ongoing') L.push('• The selected event is “' + ev.status + '”. Start it before distributing.');
+        var dups = Object.keys(dupCounts).filter(function (k) { return dupCounts[k] > 1; }).length;
+        if (dups) L.push('• ' + dups + ' possible duplicate household records — check Residents.');
+        if (!L.length) L.push('Nothing urgent. Keep scanning and monitor stock.');
+      } else if (key === 'risk') {
+        var risky = [];
+        cs.forEach(function (x) { if (x.c !== 'none') x.unserved.forEach(function (r) { risky.push(r); }); });
+        L.push('Eligible vulnerable households not yet served in ' + evName + ': ' + risky.length);
+        risky.slice(0, 15).forEach(function (r) { L.push('• ' + r.name + ' — ' + (r.purok || r.address) + ' (' + CATLABELS[r.vulnerabilityStatus] + ', ' + (r.familySize || 1) + ' members)'); });
+        if (risky.length > 15) L.push('… and ' + (risky.length - 15) + ' more.');
+        var ni = allResidents.filter(function (r) { return !r.eligible && !r.revoked && r.vulnerabilityStatus !== 'none'; }).length;
+        if (ni) L.push('Also: ' + ni + ' vulnerable households are not yet approved.');
+      } else if (key === 'inventory') {
+        if (!allInventory.length) L.push('No inventory recorded.');
+        allInventory.forEach(function (i) {
+          var per = ev && ev.items && ev.items[i.id] ? ev.items[i.id].qty : 0, can = per ? Math.floor(i.remainingQty / per) : null;
+          var pct = i.totalQty ? Math.round(i.remainingQty / i.totalQty * 100) : 0;
+          L.push('• ' + i.name + ': ' + i.remainingQty + '/' + i.totalQty + ' ' + i.unit + ' (' + pct + '%)' + (can !== null ? ' — enough for ' + can + ' more households' : '') + (pct <= 20 ? '  ⚠ LOW' : ''));
+        });
+        if (ev) L.push('Households still waiting: ' + s.pending);
+      } else if (key === 'progress') {
+        L.push('RELIEF DISTRIBUTION PROGRESS — Barangay Sta. Fe, San Marcelino, Zambales'); L.push('Event: ' + evName + ' · Report date: ' + new Date().toLocaleDateString('en-PH'));
+        L.push('Registered households: ' + s.total + ' · Eligible: ' + s.eligible); L.push('Households served: ' + s.distributed + ' (' + s.pct + '% coverage) · Pending: ' + s.pending);
+        cs.filter(function (x) { return x.target; }).forEach(function (x) { L.push('  - ' + CATLABELS[x.c] + ': ' + x.served + ' of ' + x.target + ' (' + x.pct + '%)'); });
+      } else if (key === 'equity') {
+        var totSrv = cs.reduce(function (a, x) { return a + x.served; }, 0);
+        L.push('Share of registered households vs share of those served in ' + evName + ':');
+        cs.forEach(function (x) { if (!x.total) return; L.push('• ' + CATLABELS[x.c] + ': ' + Math.round(x.total / Math.max(1, s.total) * 100) + '% of registered, ' + (totSrv ? Math.round(x.served / totSrv * 100) : 0) + '% of served, coverage ' + x.pct + '%'); });
+        var weak = cs.filter(function (x) { return x.c !== 'none' && x.target && x.pct < s.pct - 10; });
+        L.push(weak.length ? 'Gap: ' + weak.map(function (x) { return CATLABELS[x.c]; }).join(', ') + ' are below the overall coverage.' : 'No vulnerable group is lagging far behind the overall coverage.');
+      }
+      return L.join('\n');
+    }
+    document.querySelectorAll('.insight-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        document.querySelectorAll('.insight-chip').forEach(function (c) { c.classList.remove('active'); }); chip.classList.add('active');
+        $('aiCardTitle').textContent = CHIP_TITLES[chip.dataset.prompt] || 'Insights';
+        var el = $('aiResponse'); el.className = 'ai-response'; el.textContent = insight(chip.dataset.prompt);
+      });
+    });
+    function updateAiStats() {
+      var s = computeStats(allResidents, allClaims), cs = catStats();
+      var cov = $('aiCoverageRate'); if (cov) cov.textContent = s.pct + '%';
+      var cd = $('aiCoverageDesc'); if (cd) cd.textContent = s.distributed + ' of ' + (s.distributed + s.pending) + ' eligible households served';
+      var av = $('aiAvgFamily'); if (av) av.textContent = s.total ? (s.totalMembers / s.total).toFixed(1) : '—';
+      var top = cs.slice().sort(function (a, b) { return b.total - a.total; })[0];
+      if ($('aiTopCategory') && top) $('aiTopCategory').textContent = CATLABELS[top.c];
+      if ($('aiTopCategoryCount') && top) $('aiTopCategoryCount').textContent = top.total + ' households';
+    }
+
+    // ═══ REPORTS ═══
+    function renderReports() { renderSummaryTable(); renderLogTable(); renderEventSummary(); renderOrphans(); }
+    function renderSummaryTable() {
+      var tbody = $('summaryTbody'); if (!tbody) return;
+      tbody.innerHTML = catStats().map(function (x) {
+        var pend = Math.max(0, x.target - x.served);
+        return '<tr><td><strong>' + CATLABELS[x.c] + '</strong></td><td>' + x.total + '</td><td>' + x.eligible + '</td><td>' + x.served + '</td><td>' + pend + '</td><td><span class="ba ' + (x.pct >= 80 ? 'bok' : x.pct >= 40 ? 'bdu' : 'bpd') + '">' + x.pct + '%</span></td></tr>';
+      }).join('');
+    }
+    function renderLogTable() {
+      var tbody = $('logTbody'), badge = $('logBadge'); if (!tbody) return;
+      badge.textContent = allScanLogs.length + ' entries';
+      if (!allScanLogs.length) { tbody.innerHTML = '<tr class="es"><td colspan="8">No scan logs yet.</td></tr>'; return; }
+      tbody.innerHTML = allScanLogs.slice(0, 500).map(function (l, i) {
+        var its = l.items && l.items.length ? l.items.map(function (it) { return it.name; }).join(', ') : '—';
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(l.name) + '</strong></td><td>' + esc(l.address) + '</td><td>' + (l.familySize || 1) + '</td><td style="font-size:.72rem;">' + esc(its) + '</td><td>' + esc(l.scannedBy) + '</td><td>' + resultBadge(l) + '</td><td>' + fmtDate(l.scannedAt) + '</td></tr>';
+      }).join('');
+    }
+    var evSumToken = 0;
+    function renderEventSummary() {
+      var tbody = $('eventSummaryTbody'); if (!tbody) return;
+      var d = distEvents(), tk = ++evSumToken;
+      if (!d.length) { tbody.innerHTML = '<tr class="es"><td colspan="5">No distribution events yet.</td></tr>'; return; }
+      Promise.all(d.map(function (e) { return getClaims(e.id).then(function (m) { return { e: e, m: m }; }); })).then(function (rows) {
+        if (tk !== evSumToken) return;
+        tbody.innerHTML = rows.map(function (x) {
+          var tot = {}, n = 0;
+          Object.keys(x.m).forEach(function (k) { n++; (x.m[k].items || []).forEach(function (it) { var key = it.name + ' ' + (it.unit || ''); tot[key] = (tot[key] || 0) + (it.qty || 0); }); });
+          var items = Object.keys(tot).map(function (k) { return esc(k) + ': ' + tot[k]; }).join('<br/>') || '—';
+          return '<tr><td><strong>' + esc(x.e.title) + '</strong></td><td>' + esc(x.e.eventDate) + '</td><td>' + esc(x.e.status) + '</td><td>' + n + '</td><td style="font-size:.72rem;">' + items + '</td></tr>';
+        }).join('');
+      }).catch(function (e) { console.error(e); tbody.innerHTML = '<tr class="es"><td colspan="5">Could not load.</td></tr>'; });
+    }
+    function renderOrphans() {
+      if (!isAdmin) return;
+      var tbody = $('orphanTbody'); if (!tbody) return;
+      getOrphanReservations().then(function (rows) {
+        $('orphanBadge').textContent = rows.length;
+        if (!rows.length) { tbody.innerHTML = '<tr class="es"><td colspan="5">None. Stock and claims are consistent.</td></tr>'; return; }
+        tbody.innerHTML = rows.map(function (r) {
+          var mins = Math.round(r.ageMs / 60000), ready = r.ageMs > 120000;
+          var btn = ready ? '<button class="tbn mk" data-act="releaseOrphan" data-id="' + esc(r.itemId) + '" data-key="' + esc(r.key) + '" data-name="' + esc(r.itemName) + '" data-qty="' + r.qty + '">↩ Release</button>' : '<span style="font-size:.68rem;color:var(--text-muted);">wait (in progress?)</span>';
+          return '<tr><td>' + esc(r.itemName) + '</td><td>' + r.qty + ' ' + esc(r.unit) + '</td><td style="font-size:.68rem;">' + esc(r.key) + '</td><td>' + mins + ' min</td><td>' + btn + '</td></tr>';
+        }).join('');
+      }).catch(function (e) { console.error(e); });
+    }
+    function csvCell(c) { var s = String(c == null ? '' : c); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
+    function toCsv(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n'); }
+    function dlBlob(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000); }
+    var expC = $('exportCSV'), expJ = $('exportJSON'), expL = $('exportLog');
+    if (expC) expC.addEventListener('click', function () {
+      run('Exporting...', exportAll, function (data) {
+        var perRes = {}; Object.keys(data.claims).forEach(function (eid) { Object.keys(data.claims[eid]).forEach(function (rid) { perRes[rid] = (perRes[rid] || 0) + 1; }); });
+        var rows = [['ID', 'Name', 'Address', 'Purok', 'Contact', 'Family Size', 'Category', 'ID Type', 'ID Verified', 'Eligible', 'Revoked', 'Approved By', 'Events Claimed', 'Registered At']].concat(
+          data.residents.map(function (r) { return [r.id, r.name, r.address, r.purok || '', r.contact || '', r.familySize || 1, r.vulnerabilityStatus || 'none', r.idType || '', r.idVerified ? 'Yes' : 'No', r.eligible ? 'Yes' : 'No', r.revoked ? 'Yes' : 'No', r.approvedBy || '', perRes[r.id] || 0, r.registeredAt]; }));
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'relieftrack-residents.csv');
+      });
+    });
+    if (expL) expL.addEventListener('click', function () {
+      run('Exporting...', getScanLogs, function (logs) {
+        var rows = [['ID', 'Name', 'Address', 'Family Size', 'Event', 'Items', 'Scanned By', 'Result', 'Scanned At']].concat(logs.map(function (l) { return [l.id, l.name, l.address, l.familySize || 1, l.eventTitle || '', (l.items || []).map(function (i) { return i.name; }).join('; '), l.scannedBy, l.result, l.scannedAt]; }));
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'relieftrack-scanlog.csv');
+      });
+    });
+    if (expJ) expJ.addEventListener('click', function () {
+      run('Exporting...', exportAll, function (data) { dlBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'relieftrack-full.json'); });
+    });
+    var impBtn = $('importLegacyBtn');
+    if (impBtn) impBtn.addEventListener('click', function () {
+      if (!confirm('Import households marked "distributed" by the old system into a read-only legacy event? Nothing is deleted. This can be done only once.')) return;
+      run('Importing...', importLegacyDistributions, function (r) { alert('Imported ' + r.imported + ' claims. Skipped ' + r.skipped + ' (not currently eligible).'); renderEventSummary(); });
+    });
+
+    // ═══ ELIGIBILITY CRITERIA ═══
+    function loadEligibilityCriteria() {
+      getEligibilityCriteria().then(function (c) {
+        $('critIndigent').checked = c.includeIndigent !== false; $('critPWD').checked = c.includePWD !== false;
+        $('critSenior').checked = c.includeSenior !== false; $('critDisaster').checked = c.includeDisaster !== false;
+        $('critRequireId').checked = c.requireIdVerification === true; $('critFsize').value = c.minFamilySize || 0; $('critNotes').value = c.notes || '';
+      }).catch(function (e) { console.error(e); showDbError(e); });
+    }
+    function showCriteriaMsg(msg, color) { var el = $('criteriaMsg'); el.textContent = msg; el.style.cssText = 'margin-top:10px;font-size:.78rem;font-weight:700;color:' + color; setTimeout(function () { el.textContent = ''; }, 5000); }
+    $('saveCriteriaBtn').addEventListener('click', function () {
+      var c = { includeIndigent: $('critIndigent').checked, includePWD: $('critPWD').checked, includeSenior: $('critSenior').checked, includeDisaster: $('critDisaster').checked, requireIdVerification: $('critRequireId').checked, minFamilySize: parseInt($('critFsize').value, 10) || 0, notes: $('critNotes').value.trim() };
+      run('Saving...', function () { return saveEligibilityCriteria(c); }, function () { showCriteriaMsg('✅ Criteria saved!', '#27ae60'); });
+    });
+    $('recomputeBtn').addEventListener('click', function () {
+      var n = allResidents.filter(function (r) { return !r.approvedBy && !r.revoked; }).length;
+      if (!confirm('Re-evaluate ' + n + ' residents that were never manually approved or revoked?')) return;
+      run('Recomputing...', recomputeEligibility, function (changed) { showCriteriaMsg('✅ Done. ' + changed + ' of ' + n + ' residents changed.', '#27ae60'); });
+    });
+
+    // ═══ USERS (sysadmin) ═══
+    function renderUsers() {
+      if (!isSys) return;
+      var tbody = $('usersTbody'), badge = $('usersBadge'), rt = $('reqTbody'), rb = $('reqBadge'); if (!tbody) return;
+      Promise.all([getStaffList(), getStaffRequests()]).then(function (a) {
+        var staff = a[0], reqs = a[1], sysCount = staff.filter(function (x) { return x.role === 'sysadmin'; }).length;
+        rb.textContent = reqs.length + ' requests';
+        rt.innerHTML = reqs.length ? reqs.map(function (q, i) {
+          var sel = '<select class="dash-input" data-req-role="' + esc(q.uid) + '" style="padding:4px 8px;height:32px;font-size:.72rem;">' + ['staff', 'admin', 'sysadmin'].map(function (r) { return '<option value="' + r + '"' + (q.requestedRole === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>';
+          return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(q.name) + '</strong></td><td>' + esc(q.username) + '</td><td>' + esc(q.requestedRole) + '</td><td>' + sel + '</td><td>' + actBtn('reqApprove', q.uid, '✅ Approve', 'background:#d4f4e0;color:#0e7a35;') + ' ' + actBtn('reqReject', q.uid, 'Reject', '', 'dl') + '</td></tr>';
+        }).join('') : '<tr class="es"><td colspan="6">No pending requests.</td></tr>';
+        badge.textContent = staff.length + ' accounts';
+        tbody.innerHTML = staff.length ? staff.map(function (s, i) {
+          var isMe = s.uid === profile.uid, lastSys = s.role === 'sysadmin' && sysCount <= 1;
+          var roleSel = '<select class="dash-input" style="padding:4px 8px;height:32px;font-size:.72rem;"' + ((isMe || lastSys) ? ' disabled' : ' data-role-uid="' + esc(s.uid) + '"') + '>' + ['staff', 'admin', 'sysadmin'].map(function (r) { return '<option value="' + r + '"' + (s.role === r ? ' selected' : '') + '>' + r + '</option>'; }).join('') + '</select>';
+          var resetBtn = '<button class="tbn" data-act="resetPass" data-id="' + esc(s.uid) + '" data-name="' + esc(s.username) + '" style="margin-right:6px;font-size:.7rem;padding:4px 8px;">🔑 Set Password</button>';
+          var del = (isMe || lastSys) ? '<span style="font-size:.68rem;color:var(--text-muted);">' + (isMe ? 'Current user' : 'Last sysadmin') + '</span>' : resetBtn + '<button class="tbn dl" data-act="delUser" data-id="' + esc(s.uid) + '" data-name="' + esc(s.username) + '">Remove access</button>';
+          return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(s.name) + '</strong></td><td>' + esc(s.username) + '</td><td>' + roleSel + '</td><td>' + fmtDate(s.createdAt) + '</td><td>' + del + '</td></tr>';
+        }).join('') : '<tr class="es"><td colspan="6">No accounts.</td></tr>';
+      }).catch(function (e) { console.error(e); showDbError(e); });
+    }
+
+    // ═══ AUDIT (sysadmin) ═══
+    function renderAudit() {
+      if (!isSys) return;
+      var tbody = $('auditTbody'), badge = $('auditBadge'); if (!tbody) return;
+      getAuditTrail().then(function (logs) {
+        badge.textContent = logs.length + ' entries';
+        if (!logs.length) { tbody.innerHTML = '<tr class="es"><td colspan="6">No entries.</td></tr>'; return; }
+        var cm = { REGISTER: '#3498db', DISTRIBUTE: '#27ae60', DELETE: '#e74c3c', APPROVE: '#27ae60', REVOKE: '#e67e22', BULK_APPROVE: '#2980b9', VERIFY_ID: '#1abc9c', UPDATE: '#f39c12', ADD_EVENT: '#9b59b6', UPDATE_EVENT: '#8e44ad', DELETE_EVENT: '#c0392b', POST_ANNOUNCEMENT: '#9b59b6', ADD_INVENTORY: '#16a085', RESTOCK: '#16a085', DELETE_INVENTORY: '#c0392b', RELEASE_STOCK: '#e67e22', CREATE_ACCOUNT: '#2980b9', CHANGE_ROLE: '#8e44ad', DELETE_ACCOUNT: '#c0392b', EXPORT: '#d35400', ISSUE_PORTAL: '#2c3e50', IMPORT_LEGACY: '#7f8c8d' };
+        tbody.innerHTML = logs.slice(0, 1000).map(function (l, i) {
+          var col = cm[l.action] || '#7f8c8d';
+          return '<tr><td>' + (i + 1) + '</td><td><span style="background:' + col + '22;color:' + col + ';padding:2px 8px;border-radius:6px;font-size:.68rem;font-weight:800;">' + esc(l.action) + '</span></td><td>' + esc(l.entityType) + '</td><td>' + esc(l.label) + '</td><td>' + esc(l.performedBy) + '</td><td>' + fmtDate(l.timestamp) + '</td></tr>';
+        }).join('');
+      }).catch(function (e) { console.error(e); showDbError(e); });
+    }
+  }
+})();
