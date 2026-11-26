@@ -296,7 +296,7 @@
         return r.idPhoto && !r.idVerified && !r.revoked && r.idPhotoStatus !== 'rejected';
       });
       var pendingQueue = allResidents.filter(function (r) {
-        return (r.idPhoto || !r.idVerified) && !r.revoked && r.idPhotoStatus !== 'rejected';
+        return (!r.idVerified || !r.eligible) && !r.revoked && r.idPhotoStatus !== 'rejected';
       });
 
       if (badge) badge.textContent = photoQueue.length + ' pending';
@@ -330,23 +330,22 @@
 
       if (pvTbody) {
         if (!pendingQueue.length) {
-          pvTbody.innerHTML = '<tr class="es"><td colspan="9">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>';
+          pvTbody.innerHTML = '<tr class="es"><td colspan="6">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>';
         } else {
           pvTbody.innerHTML = pendingQueue.map(function (r, i) {
             var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
-            var thumb = r.idPhoto ? '<img src="' + esc(r.idPhoto) + '" style="height:38px;width:60px;object-fit:cover;border-radius:4px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="Suriin ang buong litrato"/>' : '<span style="font-size:.68rem;color:var(--text-muted);">Walang litrato</span>';
-            var acts = actBtn('verify', r.id, 'Suriin ang ID', 'background:#d4eeff;color:#1a6aaa;font-weight:700;') + ' ' +
-                       actBtn('approveId', r.id, 'Approve &amp; Generate QR', 'background:#27ae60;color:#fff;font-weight:800;') + ' ' +
-                       actBtn('rejectPhoto', r.id, 'Reject (na may dahilan)', 'background:#ffeaea;color:#c0392b;font-weight:700;');
-            return '<tr><td>' + (i + 1) + '</td>' +
-              '<td><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.65rem;color:var(--text-muted);">' + esc(r.purok || r.address || '') + '</span></td>' +
-              '<td><span style="font-weight:700;color:var(--g2);">' + esc(r.contact || '—') + '</span></td>' +
-              '<td>' + vst + '</td>' +
-              '<td><strong>' + esc(r.idType || 'Valid ID') + '</strong></td>' +
-              '<td>' + thumb + '</td>' +
-              '<td>' + fmtDate(r.idPhotoSubmittedAt || r.registeredAt) + '</td>' +
-              '<td><span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;">Pending Verification</span></td>' +
-              '<td style="white-space:nowrap;">' + acts + '</td></tr>';
+            var thumb = r.idPhoto ? '<img src="' + esc(r.idPhoto) + '" style="height:40px;width:62px;object-fit:cover;border-radius:6px;cursor:pointer;border:1px solid #b8dfa8;" data-act="verify" data-id="' + esc(r.id) + '" title="Click to review full photo"/>' : '<span style="font-size:.68rem;color:var(--text-muted);">Walang litrato</span>';
+            var acts = '<div class="pv-actions">' +
+                       actBtn('verify', r.id, 'View ID', 'background:#d4eeff;color:#1a6aaa;font-weight:700;') +
+                       actBtn('approveId', r.id, 'Approve &amp; Generate QR', 'background:#27ae60;color:#fff;font-weight:800;') +
+                       actBtn('rejectPhoto', r.id, 'Reject', 'background:#ffeaea;color:#c0392b;font-weight:700;') +
+                       '</div>';
+            return '<tr><td data-label="#">' + (i + 1) + '</td>' +
+              '<td data-label="Residente"><strong>' + esc(r.name) + '</strong><br/><span style="font-size:.68rem;color:var(--text-muted);">' + esc(r.purok || r.address || '') + '</span><br/><span style="font-size:.68rem;font-weight:700;color:var(--g2);">' + esc(r.contact || '—') + '</span></td>' +
+              '<td data-label="Kategorya / ID">' + vst + '<br/><strong style="font-size:.74rem;display:inline-block;margin-top:4px;">' + esc(r.idType || 'Valid ID') + '</strong></td>' +
+              '<td data-label="Litrato ng ID">' + thumb + '</td>' +
+              '<td data-label="Naisumite / Status"><span style="font-size:.72rem;">' + fmtDate(r.idPhotoSubmittedAt || r.registeredAt) + '</span><br/><span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;margin-top:4px;display:inline-block;">Pending Verification</span></td>' +
+              '<td data-label="Aksyon">' + acts + '</td></tr>';
           }).join('');
         }
       }
@@ -406,8 +405,6 @@
       $('modalIdType').textContent = r.idType || '— (not specified)';
       $('modalCategory').textContent = VSTATUS[r.vulnerabilityStatus] || 'None';
       $('modalIdStatus').textContent = r.idVerified ? '[✓] Verified' : (r.idPhoto ? 'Photo Submitted — Pending Review' : 'Pending In-Person Verification');
-      $('modalVerifyBtn').textContent = r.idVerified ? 'Already Verified' : 'Mark ID as Verified';
-      $('modalVerifyBtn').disabled = !!r.idVerified;
 
       var imgWrap = $('modalIdImgWrap');
       var img = $('modalIdImg');
@@ -420,35 +417,17 @@
         if (img) img.src = r.idPhoto;
         if (link) link.href = r.idPhoto;
         if (rejBtn) rejBtn.style.display = r.idVerified ? 'none' : 'inline-block';
-        if (instr) instr.innerHTML = 'Review the uploaded ID photo below. Confirm the <strong>name and address</strong> match this resident record before verifying.';
+        if (instr) instr.innerHTML = 'Review the uploaded ID photo below. Confirm the <strong>name and address</strong> match this resident record, then use <strong>Approve &amp; Generate QR</strong> in the table.';
       } else {
         if (imgWrap) imgWrap.style.display = 'none';
         if (rejBtn) rejBtn.style.display = 'none';
-        if (instr) instr.innerHTML = 'Resident has not uploaded a photo. Ask resident to present the <strong>original ' + esc(r.idType || 'ID') + '</strong> in person, then mark it verified.';
+        if (instr) instr.innerHTML = 'Resident has not uploaded a photo. Ask resident to present the <strong>original ' + esc(r.idType || 'ID') + '</strong> in person, then use <strong>Approve &amp; Generate QR</strong>.';
       }
 
       $('idModal').classList.add('open');
     }
     $('modalCloseBtn').addEventListener('click', function () { $('idModal').classList.remove('open'); });
     $('idModal').addEventListener('click', function (e) { if (e.target === this) this.classList.remove('open'); });
-    $('modalVerifyBtn').addEventListener('click', function () {
-      if (!currentModalResId) return;
-      run('Approving resident & generating QR...', function () {
-        return markIdVerified(currentModalResId).then(function () {
-          return approveResident(currentModalResId);
-        });
-      }, function () {
-        var r = allResidents.find(function (x) { return x.id === currentModalResId; });
-        if (r) {
-          r.idVerified = true;
-          r.idPhotoStatus = 'verified';
-          r.eligible = true;
-          r.approvedBy = adminName;
-        }
-        renderResidents();
-        $('idModal').classList.remove('open');
-      });
-    });
     var rejBtnEl = $('modalRejectBtn');
     if (rejBtnEl) {
       rejBtnEl.addEventListener('click', function () {

@@ -327,9 +327,9 @@
 <!-- ── ID Verification Modal ── -->
 <div class="modal-overlay" id="idModal">
   <div class="modal-box" style="max-width:520px;">
-    <div class="modal-title">ID Verification</div>
-    <div class="modal-sub">Review the resident's submitted ID photo or verify original ID in person.</div>
-    <div class="instr-box" id="modalInstr">Check that the <strong>name, photo, and address</strong> match this household record before verifying.</div>
+    <div class="modal-title">View ID Details</div>
+    <div class="modal-sub">Review the resident's submitted ID photo and household information.</div>
+    <div class="instr-box" id="modalInstr">Check that the <strong>name, photo, and address</strong> match this household record. Close this window and click <strong>Approve &amp; Generate QR</strong> in the queue to approve, or reject below if invalid.</div>
     
     <!-- ID Photo Display (if submitted) -->
     <div id="modalIdImgWrap" style="text-align:center;margin-bottom:14px;display:none;">
@@ -345,7 +345,6 @@
     <div class="modal-info-row"><span class="modal-info-label">Status</span><span class="modal-info-val" id="modalIdStatus">—</span></div>
     
     <div class="modal-actions" style="flex-wrap:wrap;">
-      <button class="modal-btn-verify" id="modalVerifyBtn">Mark ID as Verified</button>
       <button class="modal-btn-close" id="modalRejectBtn" style="display:none;background:#ffeceb;border:1px solid #f1b5b0;color:#b3261e;">Reject Photo</button>
       <button class="modal-btn-close" id="modalCloseBtn">Close</button>
     </div>
@@ -471,23 +470,20 @@
         </div>
         <span class="pb" id="pendingVerifBadge" style="background:#d4eeff;color:#1a6aaa;">0 pending</span>
       </div>
-      <div class="tw">
-        <table>
+      <div class="tw pv-table-wrap">
+        <table class="pv-table">
           <thead>
             <tr>
               <th>#</th>
-              <th>Pangalan / Purok</th>
-              <th>Contact Number</th>
-              <th>Kategorya</th>
-              <th>Uri ng ID</th>
+              <th>Residente</th>
+              <th>Kategorya / ID</th>
               <th>Litrato ng ID</th>
-              <th>Petsa Naisumite</th>
-              <th>Status</th>
+              <th>Naisumite / Status</th>
               <th>Aksyon</th>
             </tr>
           </thead>
           <tbody id="pendingVerifTbody">
-            <tr class="es"><td colspan="9">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>
+            <tr class="es"><td colspan="6">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>
           </tbody>
         </table>
       </div>

@@ -566,6 +566,21 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 .alert-modal-btn{width:100%;height:44px;background:linear-gradient(135deg,var(--g4),var(--g3));border:none;border-radius:12px;color:#fff;font-family:inherit;font-weight:800;font-size:.86rem;cursor:pointer;transition:all .2s;box-shadow:0 4px 14px rgba(46,132,28,.3)}
 .alert-modal-btn:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(46,132,28,.45)}
 
+/* Pending Verifications Responsive Queue */
+.pv-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pv-table{width:100%}
+@media(max-width:760px){
+  .pv-table,.pv-table tbody,.pv-table tr,.pv-table td{display:block;width:100%}
+  .pv-table thead{display:none}
+  .pv-table tbody tr:not(.es){background:#fff;border:1px solid var(--line);border-radius:12px;margin:10px 12px;padding:10px 12px;width:auto;box-shadow:0 2px 8px rgba(26,58,13,.04)}
+  .pv-table tbody tr:not(.es) td{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0;border-bottom:1px solid #eef5e8;text-align:right}
+  .pv-table tbody tr:not(.es) td:last-child{border-bottom:none;display:block;padding-top:10px;text-align:left}
+  .pv-table tbody tr:not(.es) td::before{content:attr(data-label);font-size:.62rem;font-weight:800;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);text-align:left;flex-shrink:0}
+  .pv-table tbody tr:not(.es) td:last-child::before{display:block;margin-bottom:6px}
+  .pv-actions{width:100%}
+  .pv-actions .tbn{flex:1 1 auto;text-align:center;padding:8px 10px}
+}
+
 /* printing: report & printable pass */
 @page{size:A4;margin:14mm}
 @media print{

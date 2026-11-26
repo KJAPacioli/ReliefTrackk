@@ -309,14 +309,17 @@ const SEED = () => ({
     const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
     await wait(300);
 
-    // Check that ID Verification queue renders Elena Ramos
+    // Check that ID Verification queue AND Pending Verifications queue render Elena Ramos
     const queueTbody = p.d.getElementById('idVerifyTbody');
+    const pvTbody = p.d.getElementById('pendingVerifTbody');
     assert.ok(queueTbody.textContent.includes('Elena Ramos'));
     assert.ok(queueTbody.textContent.includes('Senior ID'));
     assert.strictEqual(p.d.getElementById('idVerifyBadge').textContent, '1 pending');
+    assert.ok(pvTbody.textContent.includes('Elena Ramos'));
+    assert.strictEqual(p.d.getElementById('modalVerifyBtn'), null, 'redundant Mark ID Verified removed from View ID modal');
 
-    // Click Approve ID
-    const approveIdBtn = queueTbody.querySelector('[data-act="approveId"]');
+    // Click Approve & Generate QR from Pending Verifications queue
+    const approveIdBtn = pvTbody.querySelector('[data-act="approveId"]');
     assert.ok(approveIdBtn, 'approve button exists');
     approveIdBtn.click();
     await wait(500);
@@ -324,10 +327,12 @@ const SEED = () => ({
     // Verify DB update
     assert.strictEqual(p.fb.getAt('residents/res_pending_photo/idVerified'), true);
     assert.strictEqual(p.fb.getAt('residents/res_pending_photo/idPhotoStatus'), 'verified');
+    assert.strictEqual(p.fb.getAt('residents/res_pending_photo/eligible'), true);
 
-    // Verify Elena Ramos is removed from the pending queue
+    // Verify Elena Ramos is removed from BOTH pending queues
     assert.ok(!p.d.getElementById('idVerifyTbody').textContent.includes('Elena Ramos'));
     assert.strictEqual(p.d.getElementById('idVerifyBadge').textContent, '0 pending');
+    assert.ok(!p.d.getElementById('pendingVerifTbody').textContent.includes('Elena Ramos'));
   });
   await t('resident-register: validates standardized name and rejects non-Sta. Fe addresses', async () => {
     const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
