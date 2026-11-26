@@ -545,6 +545,23 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 .upload-sub{font-size:.66rem;color:var(--text-muted)}
 .id-preview-wrap{display:none;margin-top:6px;position:relative}
 .id-preview-img{max-width:100%;max-height:180px;object-fit:contain;border-radius:8px;border:1.5px solid #c8e4ba;box-shadow:0 4px 14px rgba(0,0,0,.08);background:#fff}
+.id-preview-img-card{width:100%;max-width:320px;aspect-ratio:856/540;object-fit:cover;border-radius:10px;border:2px solid var(--g4);box-shadow:0 4px 14px rgba(0,0,0,.1);background:#fff}
+.id-action-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.id-mode-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border-radius:9px;font-family:inherit;font-size:.73rem;font-weight:800;cursor:pointer;border:1.5px solid var(--g4);background:#fff;color:var(--g2);transition:all .18s}
+.id-mode-btn.primary{background:linear-gradient(135deg,var(--g4),var(--g3));color:#fff;border-color:transparent}
+.id-mode-btn:hover{transform:translateY(-1px);box-shadow:0 3px 10px rgba(46,132,28,.18)}
+
+/* Live Camera & ID Crop Modals */
+.cam-stage{position:relative;width:100%;background:#111;border-radius:12px;overflow:hidden;margin-bottom:12px;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
+.cam-stage video{width:100%;height:100%;object-fit:cover;display:block}
+.cam-stage video.mirrored{transform:scaleX(-1)}
+.cam-guide-id{position:absolute;width:82%;aspect-ratio:856/540;border:2.5px dashed #8be663;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.48);pointer-events:none}
+.cam-guide-selfie{position:absolute;inset:10% 14%;border:2px dashed rgba(139,230,99,.75);border-radius:16px;pointer-events:none}
+.crop-viewport{position:relative;width:100%;max-width:380px;aspect-ratio:856/540;margin:0 auto 12px;background:#1a2417;border-radius:10px;border:2.5px solid var(--g4);overflow:hidden;cursor:grab;touch-action:none;user-select:none}
+.crop-viewport:active{cursor:grabbing}
+.crop-viewport canvas{width:100%;height:100%;display:block}
+.crop-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:12px;font-size:.74rem;font-weight:700;color:var(--g2)}
+.crop-controls input[type="range"]{flex:1;min-width:120px;accent-color:var(--g4)}
 .id-preview-meta{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap}
 .id-size-badge{font-size:.65rem;font-weight:800;color:var(--g3);background:#e8f6df;padding:3px 9px;border-radius:99px;border:1px solid #c0e6b0}
 .id-change-btn{background:#fff;border:1px solid #b8dfa8;border-radius:6px;color:var(--g2);font-size:.7rem;font-weight:700;padding:3px 10px;cursor:pointer;transition:all .2s}

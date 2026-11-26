@@ -248,18 +248,19 @@
     });
   }
 
-  // ── ID type selection & Dual Photo Upload (ID + Selfie with ID) ──
+  // ── ID type selection, Camera Scan, ID-Size Crop & Physical Selfie ──
   var uploadedIdDataUrl = null;
   var uploadedSelfieDataUrl = null;
+  var elQuickCamBtn = document.getElementById('quickCamIdBtn');
   var elQuickScanBtn = document.getElementById('quickScanIdBtn');
   var elIdScanStatus = document.getElementById('idScanStatus');
+  var elIdFile = document.getElementById('rIdFile');
 
-  if (elQuickScanBtn) {
-    elQuickScanBtn.addEventListener('click', function () {
-      var f = document.getElementById('rIdFile');
-      if (f) f.click();
-    });
+  function triggerIdFilePicker() {
+    if (elIdFile) elIdFile.click();
   }
+  if (elQuickScanBtn) elQuickScanBtn.addEventListener('click', triggerIdFilePicker);
+  if (elQuickCamBtn) elQuickCamBtn.addEventListener('click', function () { openLiveCamera('id'); });
 
   function setScanStatus(kind, msg) {
     if (!elIdScanStatus) return;
@@ -267,9 +268,25 @@
     elIdScanStatus.textContent = msg || '';
   }
 
+  function selectIdType(typeName) {
+    if (!typeName) return false;
+    var matched = false;
+    document.querySelectorAll('.id-type-btn').forEach(function (b) {
+      var isMatch = b.dataset.type === typeName;
+      if (isMatch) matched = true;
+      b.classList.toggle('active', isMatch);
+    });
+    if (matched) {
+      var hid = document.getElementById('rIdType');
+      if (hid) hid.value = typeName;
+    }
+    return matched;
+  }
+
   function applyScannedFields(f) {
     if (!f) return false;
     var filled = false;
+    if (f.idType && selectIdType(f.idType)) filled = true;
     if (f.firstName && elFirst) { elFirst.value = toTitleCase(f.firstName); filled = true; }
     if (f.lastName && elLast) { elLast.value = toTitleCase(f.lastName); filled = true; }
     if (f.middleName && f.middleName.replace(/\./g, '').trim().length >= 2 && elMiddle) {
@@ -306,7 +323,7 @@
 
   function scanIdAndAutofill(dataUrl) {
     if (typeof fetch !== 'function' || !dataUrl) return Promise.resolve();
-    setScanStatus('busy', 'Binabasa ang litrato ng ID upang awtomatikong mapunan ang Pangalan at Address...');
+    setScanStatus('busy', 'Binabasa ang litrato ng ID upang matukoy ang Uri ng ID, Pangalan, at Address...');
     return fetch('/api/scan-id', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -316,89 +333,286 @@
       return resp.json();
     }).then(function (res) {
       if (res && res.ok && res.fields && applyScannedFields(res.fields)) {
-        setScanStatus('ok', 'Awtomatikong napunan ang Pangalan at Address mula sa ID. Pakisuri at punan na lamang ang Mobile Number, Pamilya, Kategorya, Uri ng ID, at Selfie.');
+        var detected = res.fields.idType ? ('Natukoy na ID: ' + res.fields.idType + '. ') : '';
+        setScanStatus('ok', detected + 'Awtomatikong napunan ang Pangalan at Address mula sa ID. Pakisuri at punan ang Mobile Number, Bilang ng Pamilya, Kategorya, at Live Selfie.');
       } else {
-        setScanStatus('warn', 'Hindi mabasa nang malinaw ang teksto ng ID. Pakilagay nang mano-mano ang inyong Pangalan at Address.');
+        setScanStatus('warn', 'Hindi mabasa nang malinaw ang teksto ng ID. Pakipili ang Uri ng ID at ilagay nang mano-mano ang Pangalan at Address.');
       }
     }).catch(function () {
-      setScanStatus('warn', 'Hindi na-auto-fill mula sa litrato. Pakisulat nang mano-mano ang inyong Pangalan at Address.');
+      setScanStatus('warn', 'Hindi na-auto-fill mula sa litrato. Pakisulat nang mano-mano ang inyong Pangalan, Address, at Uri ng ID.');
     });
   }
 
   document.querySelectorAll('.id-type-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      document.querySelectorAll('.id-type-btn').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      document.getElementById('rIdType').value = btn.dataset.type;
+      selectIdType(btn.dataset.type);
     });
   });
 
-  function bindImageUpload(cfg) {
-    var fileEl = document.getElementById(cfg.fileId);
-    var promptEl = document.getElementById(cfg.promptId);
-    var wrapEl = document.getElementById(cfg.wrapId);
-    var imgEl = document.getElementById(cfg.imgId);
-    var sizeEl = document.getElementById(cfg.sizeId);
-    var changeEl = document.getElementById(cfg.changeId);
+  function dataUrlKb(url) { return Math.round((url || '').length * 0.75 / 1024); }
 
-    if (promptEl && fileEl) {
-      promptEl.addEventListener('click', function () { fileEl.click(); });
-    }
-    if (changeEl && fileEl) {
-      changeEl.addEventListener('click', function (e) {
-        e.stopPropagation();
-        fileEl.click();
-      });
-    }
-    if (fileEl) {
-      fileEl.addEventListener('change', function (e) {
-        var file = e.target.files && e.target.files[0];
-        if (!file) return;
-        setLoading(true);
-        if (typeof compressImageFile === 'function') {
-          compressImageFile(file, 800, 0.68).then(function (res) {
-            cfg.onReady(res.dataUrl);
-            if (imgEl) imgEl.src = res.dataUrl;
-            if (sizeEl) sizeEl.textContent = 'Litrato na-compress: ' + res.sizeKb + ' KB (Ligtas para sa system)';
-            if (promptEl) promptEl.style.display = 'none';
-            if (wrapEl) wrapEl.style.display = 'block';
-            setLoading(false);
-            if (cfg.onAfterLoad) cfg.onAfterLoad(res.dataUrl);
-          }).catch(function (err) {
-            setLoading(false);
-            showModalAlert({
-              type: 'error',
-              title: 'Hindi Ma-proseso ang Litrato',
-              message: esc(err && err.message ? err.message : 'Pakisuri ang file kung ito ay wastong larawan (JPEG o PNG).')
-            });
-          });
-        } else {
-          var reader = new FileReader();
-          reader.onload = function (evt) {
-            cfg.onReady(evt.target.result);
-            if (imgEl) imgEl.src = evt.target.result;
-            if (promptEl) promptEl.style.display = 'none';
-            if (wrapEl) wrapEl.style.display = 'block';
-            setLoading(false);
-            if (cfg.onAfterLoad) cfg.onAfterLoad(evt.target.result);
-          };
-          reader.readAsDataURL(file);
-        }
-      });
-    }
+  function setIdPhotoReady(dataUrl) {
+    uploadedIdDataUrl = dataUrl;
+    var img = document.getElementById('rIdPreview');
+    var size = document.getElementById('rIdSizeTxt');
+    var promptEl = document.getElementById('idUploadPrompt');
+    var wrapEl = document.getElementById('rIdPreviewWrap');
+    if (img) img.src = dataUrl;
+    if (size) size.textContent = 'ID Size (856x540): ' + dataUrlKb(dataUrl) + ' KB';
+    if (promptEl) promptEl.style.display = 'none';
+    if (wrapEl) wrapEl.style.display = 'block';
+    scanIdAndAutofill(dataUrl);
   }
 
-  bindImageUpload({
-    fileId: 'rIdFile', promptId: 'idUploadPrompt', wrapId: 'rIdPreviewWrap',
-    imgId: 'rIdPreview', sizeId: 'rIdSizeTxt', changeId: 'idChangeBtn',
-    onReady: function (url) { uploadedIdDataUrl = url; },
-    onAfterLoad: function (url) { scanIdAndAutofill(url); }
-  });
-  bindImageUpload({
-    fileId: 'rSelfieFile', promptId: 'selfieUploadPrompt', wrapId: 'rSelfiePreviewWrap',
-    imgId: 'rSelfiePreview', sizeId: 'rSelfieSizeTxt', changeId: 'selfieChangeBtn',
-    onReady: function (url) { uploadedSelfieDataUrl = url; }
-  });
+  function setSelfiePhotoReady(dataUrl) {
+    uploadedSelfieDataUrl = dataUrl;
+    var img = document.getElementById('rSelfiePreview');
+    var size = document.getElementById('rSelfieSizeTxt');
+    var promptEl = document.getElementById('selfieUploadPrompt');
+    var wrapEl = document.getElementById('rSelfiePreviewWrap');
+    if (img) img.src = dataUrl;
+    if (size) size.textContent = 'Live Camera Selfie: ' + dataUrlKb(dataUrl) + ' KB';
+    if (promptEl) promptEl.style.display = 'none';
+    if (wrapEl) wrapEl.style.display = 'block';
+  }
+
+  // ── ID Card Size Crop & Rotate Modal (for uploaded ID photos) ──
+  var cropModal = document.getElementById('idCropModal');
+  var cropViewport = document.getElementById('cropViewport');
+  var cropCanvas = document.getElementById('cropCanvas');
+  var cropZoomEl = document.getElementById('cropZoom');
+  var cropState = { img: null, rot: 0, zoom: 1, panX: 0, panY: 0, dragging: false, sx: 0, sy: 0 };
+
+  function renderCropCanvas() {
+    if (!cropCanvas || !cropState.img) return;
+    var ctx = cropCanvas.getContext('2d');
+    var cw = cropCanvas.width, ch = cropCanvas.height;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    var img = cropState.img;
+    var swap = (cropState.rot % 180) !== 0;
+    var iw = swap ? img.height : img.width;
+    var ih = swap ? img.width : img.height;
+    var baseScale = Math.max(cw / iw, ch / ih);
+    var scale = baseScale * cropState.zoom;
+
+    ctx.save();
+    ctx.translate(cw / 2 + cropState.panX, ch / 2 + cropState.panY);
+    ctx.rotate(cropState.rot * Math.PI / 180);
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    ctx.restore();
+  }
+
+  function openIdCropModal(file) {
+    if (!file || !file.type || !file.type.match(/^image\//)) {
+      return showModalAlert({
+        type: 'error',
+        title: 'Hindi Wastong File',
+        message: 'Pumili ng wastong larawan (JPEG, PNG, o WebP).'
+      });
+    }
+    setLoading(true);
+    var reader = new FileReader();
+    reader.onerror = function () { setLoading(false); };
+    reader.onload = function (evt) {
+      var img = new Image();
+      img.onerror = function () { setLoading(false); };
+      img.onload = function () {
+        setLoading(false);
+        cropState.img = img;
+        cropState.rot = 0;
+        cropState.zoom = 1;
+        cropState.panX = 0;
+        cropState.panY = 0;
+        if (cropZoomEl) cropZoomEl.value = '1';
+        if (cropModal) cropModal.style.display = 'flex';
+        renderCropCanvas();
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  if (cropZoomEl) {
+    cropZoomEl.addEventListener('input', function () {
+      cropState.zoom = parseFloat(this.value) || 1;
+      renderCropCanvas();
+    });
+  }
+  var cropRotateBtn = document.getElementById('cropRotateBtn');
+  if (cropRotateBtn) {
+    cropRotateBtn.addEventListener('click', function () {
+      cropState.rot = (cropState.rot + 90) % 360;
+      cropState.panX = 0; cropState.panY = 0;
+      renderCropCanvas();
+    });
+  }
+  if (cropViewport) {
+    function startDrag(cx, cy) { cropState.dragging = true; cropState.sx = cx; cropState.sy = cy; }
+    function moveDrag(cx, cy) {
+      if (!cropState.dragging) return;
+      var rect = cropViewport.getBoundingClientRect();
+      var ratioX = cropCanvas.width / (rect.width || 1);
+      var ratioY = cropCanvas.height / (rect.height || 1);
+      cropState.panX += (cx - cropState.sx) * ratioX;
+      cropState.panY += (cy - cropState.sy) * ratioY;
+      cropState.sx = cx; cropState.sy = cy;
+      renderCropCanvas();
+    }
+    function endDrag() { cropState.dragging = false; }
+    cropViewport.addEventListener('mousedown', function (e) { startDrag(e.clientX, e.clientY); });
+    window.addEventListener('mousemove', function (e) { moveDrag(e.clientX, e.clientY); });
+    window.addEventListener('mouseup', endDrag);
+    cropViewport.addEventListener('touchstart', function (e) { if (e.touches[0]) startDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+    cropViewport.addEventListener('touchmove', function (e) { if (e.touches[0]) { e.preventDefault(); moveDrag(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+    cropViewport.addEventListener('touchend', endDrag);
+  }
+  var cropCancelBtn = document.getElementById('cropCancelBtn');
+  if (cropCancelBtn) {
+    cropCancelBtn.addEventListener('click', function () {
+      if (cropModal) cropModal.style.display = 'none';
+      if (elIdFile) elIdFile.value = '';
+    });
+  }
+  var cropConfirmBtn = document.getElementById('cropConfirmBtn');
+  if (cropConfirmBtn) {
+    cropConfirmBtn.addEventListener('click', function () {
+      if (!cropCanvas) return;
+      var dataUrl = cropCanvas.toDataURL('image/jpeg', 0.72);
+      if (cropModal) cropModal.style.display = 'none';
+      if (elIdFile) elIdFile.value = '';
+      setIdPhotoReady(dataUrl);
+    });
+  }
+
+  // ── Live Physical Camera Capture (ID Card Scan & Selfie with ID) ──
+  var camModal = document.getElementById('liveCamModal');
+  var camVideo = document.getElementById('liveCamVideo');
+  var camTitle = document.getElementById('liveCamTitle');
+  var camSub = document.getElementById('liveCamSub');
+  var camGuideId = document.getElementById('camGuideId');
+  var camGuideSelfie = document.getElementById('camGuideSelfie');
+  var camState = { stream: null, mode: 'id', facing: 'environment' };
+
+  function stopLiveCamera() {
+    if (camState.stream) {
+      try { camState.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+      camState.stream = null;
+    }
+    if (camVideo) camVideo.srcObject = null;
+  }
+
+  function startStream() {
+    stopLiveCamera();
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      if (camModal) camModal.style.display = 'none';
+      return showModalAlert({
+        type: 'warning',
+        title: 'Walang Camera Access',
+        message: 'Hindi suportado o naka-block ang camera sa browser na ito. Tiyaking naka-HTTPS at payagan ang camera permission upang makagamit ng live camera.'
+      });
+    }
+    var isSelfie = camState.mode === 'selfie';
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: camState.facing }, width: { ideal: isSelfie ? 960 : 1280 }, height: { ideal: 720 } },
+      audio: false
+    }).then(function (stream) {
+      camState.stream = stream;
+      if (camVideo) {
+        camVideo.srcObject = stream;
+        camVideo.classList.toggle('mirrored', isSelfie && camState.facing === 'user');
+        if (typeof camVideo.play === 'function') camVideo.play().catch(function () {});
+      }
+    }).catch(function () {
+      if (camModal) camModal.style.display = 'none';
+      showModalAlert({
+        type: 'warning',
+        title: 'Kailangan ng Physical Camera',
+        message: 'Hindi mabuksan ang camera ng inyong device. Pakipayagan ang Camera Permission sa browser settings at subukan muli.'
+      });
+    });
+  }
+
+  function openLiveCamera(mode) {
+    camState.mode = mode;
+    camState.facing = mode === 'selfie' ? 'user' : 'environment';
+    if (camTitle) camTitle.textContent = mode === 'id' ? 'Scan Valid ID (ID-Card Frame)' : 'Live Selfie kasama ang Valid ID';
+    if (camSub) camSub.textContent = mode === 'id'
+      ? 'Itapat ang inyong Valid ID sa loob ng berdeng frame at siguraduhing malinaw ang teksto bago kunan.'
+      : 'Gamitin ang harapang camera: ilapit ang inyong mukha at hawak na Valid ID sa loob ng frame.';
+    if (camGuideId) camGuideId.style.display = mode === 'id' ? 'block' : 'none';
+    if (camGuideSelfie) camGuideSelfie.style.display = mode === 'selfie' ? 'block' : 'none';
+    if (camModal) camModal.style.display = 'flex';
+    startStream();
+  }
+
+  var camSwitchBtn = document.getElementById('liveCamSwitchBtn');
+  if (camSwitchBtn) {
+    camSwitchBtn.addEventListener('click', function () {
+      camState.facing = camState.facing === 'user' ? 'environment' : 'user';
+      startStream();
+    });
+  }
+  var camCloseBtn = document.getElementById('liveCamCloseBtn');
+  if (camCloseBtn) {
+    camCloseBtn.addEventListener('click', function () {
+      stopLiveCamera();
+      if (camModal) camModal.style.display = 'none';
+    });
+  }
+  var camSnapBtn = document.getElementById('liveCamSnapBtn');
+  if (camSnapBtn) {
+    camSnapBtn.addEventListener('click', function () {
+      if (!camVideo || !camVideo.videoWidth || !camVideo.videoHeight) return;
+      var vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+      var c = document.createElement('canvas');
+      if (camState.mode === 'id') {
+        // Capture strictly inside the centered 82%-wide ID-1 aspect rectangle (856x540)
+        var targetRatio = 856 / 540;
+        var sw = vw * 0.82, sh = sw / targetRatio;
+        if (sh > vh * 0.86) { sh = vh * 0.86; sw = sh * targetRatio; }
+        var sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+        c.width = 856; c.height = 540;
+        c.getContext('2d').drawImage(camVideo, sx, sy, sw, sh, 0, 0, 856, 540);
+        var idUrl = c.toDataURL('image/jpeg', 0.72);
+        stopLiveCamera();
+        if (camModal) camModal.style.display = 'none';
+        setIdPhotoReady(idUrl);
+      } else {
+        var maxW = 800, cw = vw, ch = vh;
+        if (cw > maxW) { ch = Math.round(vh * maxW / vw); cw = maxW; }
+        c.width = cw; c.height = ch;
+        c.getContext('2d').drawImage(camVideo, 0, 0, cw, ch);
+        var selfieUrl = c.toDataURL('image/jpeg', 0.68);
+        stopLiveCamera();
+        if (camModal) camModal.style.display = 'none';
+        setSelfiePhotoReady(selfieUrl);
+      }
+    });
+  }
+
+  var btnIdCam = document.getElementById('openIdCamBtn');
+  var btnIdUpload = document.getElementById('openIdUploadBtn');
+  var btnIdCamRetake = document.getElementById('idCamRetakeBtn');
+  var btnIdChange = document.getElementById('idChangeBtn');
+  var btnSelfieCam = document.getElementById('openSelfieCamBtn');
+  var btnSelfieRetake = document.getElementById('selfieChangeBtn');
+
+  if (btnIdCam) btnIdCam.addEventListener('click', function () { openLiveCamera('id'); });
+  if (btnIdCamRetake) btnIdCamRetake.addEventListener('click', function () { openLiveCamera('id'); });
+  if (btnIdUpload) btnIdUpload.addEventListener('click', triggerIdFilePicker);
+  if (btnIdChange) btnIdChange.addEventListener('click', triggerIdFilePicker);
+  if (btnSelfieCam) btnSelfieCam.addEventListener('click', function () { openLiveCamera('selfie'); });
+  if (btnSelfieRetake) btnSelfieRetake.addEventListener('click', function () { openLiveCamera('selfie'); });
+
+  if (elIdFile) {
+    elIdFile.addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      openIdCropModal(file);
+    });
+  }
 
   // ── Register ──────────────────────────────────────────────
   document.getElementById('rBtn').addEventListener('click', doRegister);
@@ -658,6 +872,8 @@
       findBusy = false; btn.textContent = 'Find My QR Code →'; btn.disabled = false; setLoading(false);
     });
   }
+
+  window.addEventListener('pagehide', stopLiveCamera);
 
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;

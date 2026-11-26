@@ -150,7 +150,10 @@ const SEED = () => ({
     assert.ok(!p.d.getElementById('fCode'), 'no recovery-code field on the page');
     assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'has ID photo upload');
-    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rSelfieFile"'), 'has Selfie with ID upload');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="openIdCamBtn"'), 'has ID camera scan button');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="idCropModal"'), 'has ID-size crop modal');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="openSelfieCamBtn"'), 'has live physical camera selfie button');
+    assert.ok(!fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rSelfieFile"'), 'selfie uses physical camera only, no gallery upload input');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="quickScanIdBtn"'), 'has ID auto-fill scan button');
     assert.ok(p.fb.getAt('residents/' + Object.keys(p.fb.getAt('residents'))[0] + '/selfiePhoto'), 'saves selfiePhoto');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="alertModal"'), 'has custom alert modal');
@@ -382,6 +385,7 @@ const SEED = () => ({
         ok: true,
         json: async () => ({
           candidates: [{ content: { parts: [{ text: JSON.stringify({
+            idType: 'Philippine National ID',
             firstName: 'JUAN', middleName: 'A.', lastName: 'DELA CRUZ', suffix: 'JR',
             purok: 'Zone 3', streetOrLandmark: 'House 12, Rizal St.', fullAddress: 'House 12, Rizal St., Purok 3, Sta. Fe, San Marcelino, Zambales'
           }) }] } }]
@@ -395,6 +399,8 @@ const SEED = () => ({
     await handler({ method: 'POST', body: { imageDataUrl: 'data:image/jpeg;base64,AAAA' } }, mockRes());
     assert.strictEqual(outStatus, 200);
     assert.strictEqual(outJson.ok, true);
+    assert.strictEqual(outJson.fields.idType, 'PhilSys ID', 'normalizes Philippine National ID to PhilSys ID');
+    assert.strictEqual(scanMod.normalizeIdType('LTO Driver License'), "Driver's License");
     assert.strictEqual(outJson.fields.firstName, 'JUAN');
     assert.strictEqual(outJson.fields.middleName, '', '1-letter middle initial dropped safely');
     assert.strictEqual(outJson.fields.suffix, 'Jr.');

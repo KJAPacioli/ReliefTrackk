@@ -67,9 +67,12 @@
 
           <div class="autofill-banner">
             <div class="autofill-banner-txt">
-              <strong>Auto-Fill gamit ang Valid ID:</strong> Mag-upload ng malinaw na litrato ng inyong Valid ID upang awtomatikong mapunan ang inyong Pangalan at Address. Pakisuri na lamang at punan ang Mobile Number, Bilang ng Pamilya, Kategorya, Uri ng ID, at Selfie.
+              <strong>Auto-Fill gamit ang Valid ID:</strong> I-scan gamit ang camera o mag-upload ng ID photo upang awtomatikong matukoy ang <strong>Uri ng ID, Pangalan, at Address</strong>. Pakisuri na lamang at punan ang Mobile Number, Bilang ng Pamilya, Kategorya, at Live Selfie.
             </div>
-            <button type="button" class="autofill-jump-btn" id="quickScanIdBtn">Upload ID to Auto-Fill</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="autofill-jump-btn" id="quickCamIdBtn">Scan ID (Camera)</button>
+              <button type="button" class="id-mode-btn" id="quickScanIdBtn">Upload ID</button>
+            </div>
           </div>
 
           <div class="reg-cols">
@@ -266,50 +269,57 @@
                   <input type="hidden" id="rIdType" value="" />
                 </div>
 
-                <!-- ID File Upload Dropzone -->
+                <!-- ID Capture / Upload Dropzone (Enforced ID-Card Proportions) -->
                 <div class="fg" style="margin-bottom:12px;">
-                  <label class="fl" for="rIdFile">2. Mag-upload ng Litrato ng Valid ID o Brgy. Certificate (ID Photo) *</label>
+                  <label class="fl" for="rIdFile">2. I-scan o Mag-upload ng Valid ID / Brgy. Certificate (ID Size) *</label>
                   <div class="id-upload-dropzone" id="idDropzone">
                     <input type="file" id="rIdFile" accept="image/*" style="display:none;" />
-                    <div class="id-upload-prompt" id="idUploadPrompt">
+                    <div class="id-upload-prompt" id="idUploadPrompt" style="cursor:default;">
                       <svg class="upload-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+                        <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M13 10h5M13 14h5M6 16c.6-1.4 1.8-2 2.5-2s1.9.6 2.5 2"/>
                       </svg>
-                      <span class="upload-text">Pindutin upang mag-upload ng Litrato ng ID</span>
-                      <span class="upload-sub">Malinaw na litrato ng mismong Valid ID o Barangay Certificate (JPG, PNG, WebP)</span>
+                      <span class="upload-text">Pumili ng paraan ng pag-sumite ng ID (ID-Card Size)</span>
+                      <span class="upload-sub">I-scan gamit ang camera o mag-upload at i-crop sa eksaktong sukat ng ID</span>
+                      <div class="id-action-btns">
+                        <button type="button" class="id-mode-btn primary" id="openIdCamBtn">Scan ID (Camera)</button>
+                        <button type="button" class="id-mode-btn" id="openIdUploadBtn">Upload &amp; Crop ID</button>
+                      </div>
                     </div>
                     <div class="id-preview-wrap" id="rIdPreviewWrap">
-                      <img id="rIdPreview" class="id-preview-img" alt="Preview ng ID" />
+                      <img id="rIdPreview" class="id-preview-img-card" alt="Preview ng ID" />
                       <div class="id-preview-meta">
                         <span id="rIdSizeTxt" class="id-size-badge">Nakahanda na ang ID</span>
-                        <button type="button" class="id-change-btn" id="idChangeBtn">Palitan</button>
+                        <button type="button" class="id-change-btn" id="idCamRetakeBtn">Scan Muli</button>
+                        <button type="button" class="id-change-btn" id="idChangeBtn">Upload Muli</button>
                       </div>
                     </div>
                     <div id="idScanStatus" class="id-scan-status"></div>
                   </div>
                 </div>
 
-                <!-- Selfie with ID Upload Dropzone -->
+                <!-- Selfie with ID Capture (Physical Camera Only) -->
                 <div class="fg" style="margin-bottom:0;">
-                  <label class="fl" for="rSelfieFile">3. Mag-upload ng Selfie kasama ang Valid ID (Selfie with ID) *</label>
+                  <label class="fl">3. Live Selfie kasama ang Valid ID (Physical Camera Only) *</label>
                   <div class="id-upload-dropzone" id="selfieDropzone">
-                    <input type="file" id="rSelfieFile" accept="image/*" style="display:none;" />
-                    <div class="id-upload-prompt" id="selfieUploadPrompt">
+                    <div class="id-upload-prompt" id="selfieUploadPrompt" style="cursor:default;">
                       <svg class="upload-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>
                       </svg>
-                      <span class="upload-text">Pindutin upang mag-upload ng Selfie hawak ang ID</span>
-                      <span class="upload-sub">Kumuha ng selfie kung saan kitang-kita ang inyong mukha at ang hawak na Valid ID</span>
+                      <span class="upload-text">Gamitin ang Physical Camera para sa Live Selfie</span>
+                      <span class="upload-sub">Hindi pinapayagan ang pag-upload ng gallery photo. Itapat ang mukha at hawak na Valid ID sa camera.</span>
+                      <div class="id-action-btns">
+                        <button type="button" class="id-mode-btn primary" id="openSelfieCamBtn">Open Camera &amp; Take Selfie</button>
+                      </div>
                     </div>
                     <div class="id-preview-wrap" id="rSelfiePreviewWrap">
                       <img id="rSelfiePreview" class="id-preview-img" alt="Preview ng Selfie kasama ang ID" />
                       <div class="id-preview-meta">
                         <span id="rSelfieSizeTxt" class="id-size-badge">Nakahanda na ang Selfie</span>
-                        <button type="button" class="id-change-btn" id="selfieChangeBtn">Palitan</button>
+                        <button type="button" class="id-change-btn" id="selfieChangeBtn">Kumuha Muli (Camera)</button>
                       </div>
                     </div>
                   </div>
-                  <div class="field-hint">Kailangan mag-upload ng parehong litrato (ID Photo at Selfie hawak ang ID) upang makumpirma ng Barangay Admin na kayo ang may-ari ng ID.</div>
+                  <div class="field-hint">Kinakailangan ang live camera selfie hawak ang inyong Valid ID upang matiyak na kayo mismo ang nagpaparehistro.</div>
                 </div>
               </div>
 
@@ -366,6 +376,44 @@
           <button class="bs" id="fBtn">Find My QR Code →</button>
           <p class="ht">Can’t find your account? Ask barangay staff to help you.</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Camera Capture Modal (ID Scan & Physical Selfie) -->
+  <div class="alert-modal-overlay" id="liveCamModal" style="display:none;">
+    <div class="alert-modal-card" style="max-width:500px;">
+      <h3 class="alert-modal-title" id="liveCamTitle">Camera Capture</h3>
+      <p style="font-size:.74rem;color:var(--text-muted);margin-bottom:10px;" id="liveCamSub"></p>
+      <div class="cam-stage">
+        <video id="liveCamVideo" autoplay playsinline muted></video>
+        <div id="camGuideId" class="cam-guide-id" style="display:none;"></div>
+        <div id="camGuideSelfie" class="cam-guide-selfie" style="display:none;"></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="id-mode-btn" id="liveCamSwitchBtn" style="flex:1;justify-content:center;">Switch Camera</button>
+        <button type="button" class="id-mode-btn" id="liveCamCloseBtn" style="flex:1;justify-content:center;">Cancel</button>
+        <button type="button" class="alert-modal-btn" id="liveCamSnapBtn" style="flex:2;">Capture Photo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ID Card Size Crop & Rotate Modal (Uploaded ID Photos) -->
+  <div class="alert-modal-overlay" id="idCropModal" style="display:none;">
+    <div class="alert-modal-card" style="max-width:460px;">
+      <h3 class="alert-modal-title">I-adjust sa Sukat ng ID</h3>
+      <p style="font-size:.73rem;color:var(--text-muted);margin-bottom:10px;">I-drag, i-zoom, o i-rotate upang sakto sa ID frame ang inyong Valid ID bago i-scan.</p>
+      <div class="crop-viewport" id="cropViewport">
+        <canvas id="cropCanvas" width="856" height="540"></canvas>
+      </div>
+      <div class="crop-controls">
+        <span>Zoom</span>
+        <input type="range" id="cropZoom" min="1" max="3.5" step="0.05" value="1" />
+        <button type="button" class="id-change-btn" id="cropRotateBtn">Rotate 90 deg</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="id-mode-btn" id="cropCancelBtn" style="flex:1;justify-content:center;">Cancel</button>
+        <button type="button" class="alert-modal-btn" id="cropConfirmBtn" style="flex:2;">Use ID Size &amp; Auto-Fill</button>
       </div>
     </div>
   </div>
