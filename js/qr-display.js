@@ -25,11 +25,22 @@
 
   function setText(id, t) { var e = document.getElementById(id); if (e) e.textContent = t; }
 
-  // The QR contains ONLY an opaque, unguessable token — no personal data.
-  new QRCode(document.getElementById('qrc'), {
-    text: 'RT1:' + token, width: 200, height: 200,
-    colorDark: '#1a3a0d', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H
-  });
+  // The QR contains ONLY an opaque, unguessable token — rendered ONLY after Admin ID verification & approval.
+  var qrBuilt = false;
+  function isPortalVerified(r) {
+    return !!(r && r.idVerified === true && r.eligible === true && !r.revoked && r.idPhotoStatus !== 'rejected');
+  }
+  function ensureQrRendered() {
+    if (qrBuilt) return;
+    var qrcEl = document.getElementById('qrc');
+    if (!qrcEl) return;
+    qrcEl.innerHTML = '';
+    new QRCode(qrcEl, {
+      text: 'RT1:' + token, width: 200, height: 200,
+      colorDark: '#1a3a0d', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H
+    });
+    qrBuilt = true;
+  }
 
   // ── Render 4-Step Pipeline Status Tracker ──
   function renderStepper(r) {
@@ -265,7 +276,22 @@
 
   // Live updates from the resident's own record (cleaned up when the page closes)
   unsub = onPortalChange(token, function (r) {
-    if (!r) { sessionStorage.removeItem('portalToken'); alert('This QR record no longer exists. Please register again or ask barangay staff.'); location.href = 'resident-register.html'; return; }
+    if (!r) { sessionStorage.removeItem('portalToken'); sessionStorage.removeItem('justRegistered'); alert('This QR record no longer exists. Please register again or ask barangay staff.'); location.href = 'resident-register.html'; return; }
+    if (!isPortalVerified(r)) {
+      var qrcEl = document.getElementById('qrc'); if (qrcEl) qrcEl.innerHTML = '';
+      qrBuilt = false;
+      sessionStorage.removeItem('portalToken');
+      sessionStorage.removeItem('justRegistered');
+      var msg = r.revoked
+        ? 'Your household eligibility has been revoked. Please contact Barangay Sta. Fe Hall.'
+        : (r.idPhotoStatus === 'rejected'
+          ? 'Your submitted ID was rejected (' + (r.idPhotoRejectReason || 'Unclear ID photo') + '). Please contact Barangay Sta. Fe Hall.'
+          : 'Your registration is still awaiting Barangay Admin ID verification and approval before accessing the portal and QR Pass.');
+      alert(msg);
+      location.href = 'resident-register.html#find';
+      return;
+    }
+    ensureQrRendered();
     render(r);
   }, function () { setText('eligibilityReason', 'Could not load your status. Check your connection.'); });
   window.addEventListener('pagehide', function () { if (unsub) unsub(); });

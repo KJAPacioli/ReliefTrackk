@@ -798,8 +798,8 @@
       idPhoto: finalIdPhoto,
       selfiePhoto: finalSelfiePhoto
     }, pending).then(function (res) {
-      sessionStorage.setItem('portalToken', res.token);
-      sessionStorage.setItem('justRegistered', '1');
+      sessionStorage.removeItem('portalToken');
+      sessionStorage.removeItem('justRegistered');
       sessionStorage.removeItem('pendingReg');
       showSuccess('rSuc', 'Registered successfully! Kasalukuyang Pending Verification.');
       setLoading(false);
@@ -917,27 +917,50 @@
     findPortalByPhone(name, phone).then(function (res) {
       if (res) {
         try { localStorage.removeItem('rtFindFails'); } catch (e) { /* ignore */ }
-        sessionStorage.setItem('portalToken', res.token);
+        var pRec = res.portal || {};
+        var isAdminVerified = !!(pRec.idVerified === true && pRec.eligible === true && !pRec.revoked && pRec.idPhotoStatus !== 'rejected');
 
-        // Check if resident is still pending verification
-        var isApproved = res.portal && (res.portal.eligible || res.portal.idVerified);
-        if (!isApproved && !res.portal.revoked) {
+        if (!isAdminVerified) {
+          sessionStorage.removeItem('portalToken');
+          sessionStorage.removeItem('justRegistered');
           setLoading(false);
           findBusy = false;
           btn.textContent = 'Find My QR Code →';
           btn.disabled = false;
-          showModalAlert({
-            type: 'info',
-            title: 'Kasalukuyang Pending Verification',
-            confirmBtnText: 'Tingnan ang Katayuan sa Portal',
-            message: 'Magandang araw <strong>' + esc(res.portal.name) + '</strong>!<br/><br/>Natanggap na ang inyong rehistro ngunit kasalukuyan pa itong <strong>sumasailalim sa pagsusuri ng Barangay Admin</strong> para sa inyong ID (' + esc(res.portal.idType || 'Valid ID') + ').<br/><br/>Ang opisyal na QR Pass ay ia-activate lamang kapag na-aprubahan na ng Admin. Makakatanggap kayo ng SMS notification sa oras na ma-verify ito.',
-            onConfirm: function () {
-              location.href = 'qr-display.html';
-            }
-          });
-        } else {
-          location.href = 'qr-display.html';
+
+          if (pRec.revoked) {
+            showModalAlert({
+              type: 'error',
+              title: 'Account Revoked',
+              confirmBtnText: 'Naiintindihan Ko',
+              inlineId: 'fErr',
+              inlineMsg: 'Account eligibility has been revoked. Please contact Barangay Sta. Fe Hall.',
+              message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>.<br/><br/>Tinanggal ang eligibility ng inyong account' + (pRec.eligibilityReason ? ' (' + esc(pRec.eligibilityReason) + ')' : '') + '. Mangyaring makipag-ugnayan sa <strong>Barangay Sta. Fe Hall</strong>.'
+            });
+          } else if (pRec.idPhotoStatus === 'rejected') {
+            showModalAlert({
+              type: 'error',
+              title: 'Hindi Tinanggap ang Isinumiteng ID',
+              confirmBtnText: 'Naiintindihan Ko',
+              inlineId: 'fErr',
+              inlineMsg: 'Submitted ID was rejected (' + (pRec.idPhotoRejectReason || 'Unclear ID photo') + ').',
+              message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>.<br/><br/>Hindi nakapasa sa beripikasyon ang inyong isinumiteng ID (' + esc(pRec.idPhotoRejectReason || 'Malabo o hindi mabasa ang litrato') + ').<br/><br/>Hindi pa maaaring mag-login o makabuo ng QR Pass. Mangyaring makipag-ugnayan sa <strong>Barangay Sta. Fe Hall</strong> o magpasa muli ng malinaw na Valid ID.'
+            });
+          } else {
+            showModalAlert({
+              type: 'info',
+              title: 'Kasalukuyang Pending Verification',
+              confirmBtnText: 'Naiintindihan Ko',
+              inlineId: 'fErr',
+              inlineMsg: 'Account is pending Barangay Admin ID verification and approval before login.',
+              message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>!<br/><br/>Natanggap na ang inyong rehistro ngunit kasalukuyan pa itong <strong>hinihintay na ma-verify at ma-aprubahan ng Barangay Admin</strong> ang inyong isinumiteng ID (' + esc(pRec.idType || 'Valid ID') + ').<br/><br/><strong>Hindi pa maaaring mag-login o makabuo ng QR Pass</strong> hangga’t hindi pa na-a-aprubahan ang inyong ID. Makakatanggap kayo ng SMS notification sa oras na ma-verify ito.'
+            });
+          }
+          return;
         }
+
+        sessionStorage.setItem('portalToken', res.token);
+        location.href = 'qr-display.html';
       } else {
         findFailed();
         // One message for every kind of mismatch: it never reveals whether the number or the name exists.

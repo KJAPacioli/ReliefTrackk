@@ -145,10 +145,16 @@ const SEED = () => ({
     p.d.getElementById('rBtn').click(); p.d.getElementById('rBtn').click(); p.d.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter' }));
     await wait(500);
     assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1, 'exactly one record');
-    const token = p.w.sessionStorage.getItem('portalToken'); assert.ok(/^[0-9a-f]{32}$/.test(token));
-    assert.strictEqual(p.w.sessionStorage.getItem('recoveryCode'), null, 'no recovery code any more'); assert.strictEqual(p.w.sessionStorage.getItem('justRegistered'), '1');
+    const savedId = Object.keys(p.fb.getAt('residents'))[0];
+    const savedRec = p.fb.getAt('residents/' + savedId);
+    assert.ok(/^[0-9a-f]{32}$/.test(savedRec.qrToken));
+    assert.strictEqual(savedRec.eligible, false, 'not eligible before admin approval');
+    assert.strictEqual(savedRec.idVerified, false, 'ID not verified before admin review');
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null, 'unverified registration must NOT create an active portal login session');
+    assert.strictEqual(p.w.sessionStorage.getItem('justRegistered'), null, 'does not auto-jump to QR pass before admin verification');
+    assert.strictEqual(p.w.sessionStorage.getItem('recoveryCode'), null, 'no recovery code any more');
     assert.ok(!p.d.getElementById('fCode'), 'no recovery-code field on the page');
-    assert.ok(p.fb.getAt('portal/' + token)); assert.deepStrictEqual(p.errors, []);
+    assert.ok(p.fb.getAt('portal/' + savedRec.qrToken)); assert.deepStrictEqual(p.errors, []);
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('type="file"'), 'has ID photo upload');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="openIdCamBtn"'), 'has ID camera scan button');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="idCropModal"'), 'has ID-size crop modal');
@@ -160,12 +166,47 @@ const SEED = () => ({
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreetSelect"'), 'has standardized street dropdown');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('+63'), 'has +63 phone prefix');
   });
-  const findPage = async () => {
+  const findPage = async (opts) => {
     const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
     const reg = await p.w.registerResident({ name: 'Maria Santos', address: 'Somewhere 12', contact: '09123456789', purok: '', familySize: 2, vulnerabilityStatus: 'none', idType: 'Voter\'s ID' });
+    if (!(opts && opts.unverified)) {
+      const patch = { idVerified: true, idPhotoStatus: 'verified', eligible: true, approvedBy: 'Ana Admin' };
+      Object.assign(p.fb.getData().residents[reg.rid], patch);
+      Object.assign(p.fb.getData().portal[reg.token], patch);
+    }
     p.d.getElementById('tabFind').click(); return { p, reg };
   };
   const find = async (p, name, phone) => { p.d.getElementById('fN').value = name; p.d.getElementById('fPhone').value = phone; p.d.getElementById('fBtn').click(); await wait(300); };
+  await t('resident-register: unverified, unapproved, and ID-rejected residents cannot log in via Find My QR or open qr-display', async () => {
+    const { p, reg } = await findPage({ unverified: true });
+    await find(p, 'maria santos', '09123456789');
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null, 'pending resident gets NO portal login session');
+    assert.ok(/Pending|awaiting|verification/i.test(p.d.getElementById('fErr').textContent), p.d.getElementById('fErr').textContent);
+    // Partial state (eligible:true without idVerified:true) must also be blocked
+    p.fb.getData().portal[reg.token].eligible = true;
+    await find(p, 'maria santos', '09123456789');
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null, 'idVerified=false still blocks login even if eligible=true');
+    // Rejected ID photo must also be blocked
+    p.fb.getData().portal[reg.token].idPhotoStatus = 'rejected';
+    p.fb.getData().portal[reg.token].idPhotoRejectReason = 'Blurry ID';
+    await find(p, 'maria santos', '09123456789');
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null, 'rejected ID blocks login');
+    assert.ok(/rejected/i.test(p.d.getElementById('fErr').textContent), p.d.getElementById('fErr').textContent);
+
+    // Direct navigation to qr-display.html with an unverified token renders NO QR code and clears session
+    const fbx = makeFirebase({}); fbx.setData({ portal: { [reg.token]: { name: 'Maria Santos', address: 'Addr', contact: '09123456789', familySize: 2, eligible: false, idVerified: false, idPhotoStatus: 'pending', revoked: false } } });
+    const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const d2 = new JSDOM(html, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = d2.window; w.sessionStorage.setItem('portalToken', reg.token); w.alert = (m) => { (w.__alerts = w.__alerts || []).push(m); };
+    w.firebase = fbx.firebase; Object.defineProperty(w, 'crypto', { value: require('crypto').webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; w.QRCode.CorrectLevel = { H: 1 };
+    w.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    w.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(250);
+    assert.strictEqual(w.document.getElementById('qrc').getAttribute('data-qr'), null, 'QR code must NOT render for unverified resident');
+    assert.strictEqual(w.sessionStorage.getItem('portalToken'), null, 'stale unverified portalToken cleared');
+    assert.ok((w.__alerts || []).some((m) => /verification/i.test(m)));
+  });
   await t('resident-register: Find My QR with name + registered mobile works; every mismatch gets one generic message', async () => {
     const { p, reg } = await findPage();
     assert.ok(!p.d.getElementById('fCode') && /Registered Mobile Number/.test(p.d.getElementById('fFind').textContent), 'phone field replaces the recovery code');
@@ -195,7 +236,7 @@ const SEED = () => ({
   });
   await t('qr-display: QR encodes only the opaque token; shows live status; no personal data in the QR; escapes text', async () => {
     const token = 'd'.repeat(32);
-    const seed = { portal: { [token]: { name: 'Zed <img src=x>', address: 'Addr', purok: 'P', contact: '0912', familySize: 3, vulnerabilityStatus: 'pwd', idType: 'PWD ID', idVerified: false, eligible: true, eligibilityReason: 'Approved by Ana', revoked: false, lastClaimAt: 1700000000000, lastClaimTitle: 'Relief Day' } }, announcements: SEED().announcements };
+    const seed = { portal: { [token]: { name: 'Zed <img src=x>', address: 'Addr', purok: 'P', contact: '0912', familySize: 3, vulnerabilityStatus: 'pwd', idType: 'PWD ID', idVerified: true, eligible: true, eligibilityReason: 'Approved by Ana', revoked: false, lastClaimAt: 1700000000000, lastClaimTitle: 'Relief Day' } }, announcements: SEED().announcements };
     const dom = await openPage('qr-display.html', [], { seed });
     // sessionStorage must exist before the script runs: re-open with it pre-set
     const fbx = makeFirebase({}); fbx.setData(seed);
