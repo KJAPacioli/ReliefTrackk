@@ -387,6 +387,7 @@ const SEED = () => ({
           candidates: [{ content: { parts: [{ text: JSON.stringify({
             idType: 'Philippine National ID',
             firstName: 'JUAN', middleName: 'A.', lastName: 'DELA CRUZ', suffix: 'JR',
+            dateOfBirth: '01/15/1980', sexAtBirth: 'M', civilStatus: 'married',
             purok: 'Zone 3', streetOrLandmark: 'House 12, Rizal St.', fullAddress: 'House 12, Rizal St., Purok 3, Sta. Fe, San Marcelino, Zambales'
           }) }] } }]
         })
@@ -404,8 +405,32 @@ const SEED = () => ({
     assert.strictEqual(outJson.fields.firstName, 'JUAN');
     assert.strictEqual(outJson.fields.middleName, '', '1-letter middle initial dropped safely');
     assert.strictEqual(outJson.fields.suffix, 'Jr.');
+    assert.strictEqual(outJson.fields.dateOfBirth, '1980-01-15');
+    assert.strictEqual(outJson.fields.sexAtBirth, 'Male');
+    assert.strictEqual(outJson.fields.civilStatus, 'Married');
     assert.strictEqual(outJson.fields.purok, 'Purok 3');
     assert.strictEqual(outJson.fields.streetOrLandmark, 'House 12, Rizal St.');
+  });
+  await t('resident-register: captures Date of Birth, Sex-at-Birth, Civil Status, split name fields, and validates DOB', async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    set('rFirstName', 'Nestor'); set('rMiddleName', 'Bulanhigan'); set('rLastName', 'Ignacio'); set('rSuffix', 'Sr.');
+    p.d.getElementById('rFirstName').dispatchEvent(new p.w.Event('input'));
+    set('rDob', '2099-05-05'); p.d.getElementById('rDob').dispatchEvent(new p.w.Event('change'));
+    set('rSex', 'Male'); set('rCivilStatus', 'Married');
+    set('rA', 'Purok 2, Barangay Sta. Fe, San Marcelino, Zambales'); set('rC', '09171234567'); set('rFsize', '5');
+    p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click();
+    assert.ok(/wastong petsa ng kapanganakan/.test(p.d.getElementById('rErr').textContent));
+    set('rDob', '1962-05-18'); p.d.getElementById('rDob').dispatchEvent(new p.w.Event('change'));
+    assert.ok(/Kasalukuyang Edad:/.test(p.d.getElementById('rAgePreview').textContent));
+    p.d.getElementById('rBtn').click(); await wait(500);
+    const saved = Object.values(p.fb.getAt('residents') || {})[0];
+    assert.strictEqual(saved.firstName, 'Nestor'); assert.strictEqual(saved.middleName, 'Bulanhigan');
+    assert.strictEqual(saved.lastName, 'Ignacio'); assert.strictEqual(saved.suffix, 'Sr.');
+    assert.strictEqual(saved.dateOfBirth, '1962-05-18'); assert.strictEqual(saved.sexAtBirth, 'Male');
+    assert.strictEqual(saved.civilStatus, 'Married');
   });
   await t('qr-display: layout utilizes whitespace with 2-column grid and prominent announcements', async () => {
     const html = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8');
@@ -879,6 +904,71 @@ const SEED = () => ({
     ['Overall System Performance Report', 'Database statistics (verified)', 'Automatic checks', 'AI observations and recommendations', 'Registered households', 'Remove expired items', 'Page 1 of'].forEach((w) => assert.ok(raw.replace(/\\([()])/g, '$1').includes(w), w));
     assert.ok(!/ZZNAME|09\d{9}/.test(str)); assert.ok(str.includes('/Subtype /Image') && str.includes('/DCTDecode'), 'barangay logo embedded');
     const css = fs.readFileSync(path.join(OUT, 'css/style.css'), 'utf8'); assert.ok(/@media print\{[\s\S]*body \*\{visibility:hidden\}[\s\S]*#aiReportView[\s\S]*visibility:visible/.test(css));
+  });
+  await t('dashboard: Barangay Sta. Fe Reports (1.1 Age Bracket, 1.2 Eligibility, 1.3 Sex, 2.1 DSWD Annex N RDS, Head of Families, Demo Modal & PDF)', async () => {
+    const seed = baseSeed(resMap([
+      mkRes(1, { name: 'Nestor Bulanhigan Ignacio Sr.', firstName: 'Nestor', middleName: 'Bulanhigan', lastName: 'Ignacio', suffix: 'Sr.', dateOfBirth: '1958-05-18', sexAtBirth: 'Male', civilStatus: 'Married', purok: 'Purok 1', familySize: 4, vulnerabilityStatus: 'senior', eligible: true, idVerified: true }),
+      mkRes(2, { name: 'Renalyn Flores Carino', firstName: 'Renalyn', middleName: 'Flores', lastName: 'Carino', suffix: '', dateOfBirth: '1992-10-23', sexAtBirth: 'Female', civilStatus: 'Single', purok: 'Purok 3', familySize: 3, vulnerabilityStatus: 'indigent', eligible: true, idVerified: true }),
+      mkRes(3, { name: 'Pedro Santos Reyes', purok: 'Purok 3', familySize: 2, vulnerabilityStatus: 'pwd', eligible: false })
+    ]));
+    seed.events = { evt_rds: { id: 'evt_rds', title: 'Typhoon Relief Ops', category: 'distribution', status: 'ongoing', eventDate: '2026-11-27', location: 'Sta. Fe Gym', targetGroup: 'all', targetPurok: 'all', items: { inv_1: { name: 'Rice', unit: 'kg', qty: 5 } } } };
+    seed.claims = { evt_rds: {
+      [RID(1)]: { residentId: RID(1), name: 'Nestor Bulanhigan Ignacio Sr.', at: 1700000000000, by: 'Ana Admin', items: [{ name: 'Rice', qty: 5, unit: 'kg' }, { name: 'Noodles', qty: 4, unit: 'pack' }] },
+      [RID(2)]: { residentId: RID(2), name: 'Renalyn Flores Carino', at: 1700000005000, by: 'Ana Admin', items: [{ name: 'Rice', qty: 5, unit: 'kg' }] }
+    } };
+    const p = await openPage('dashboard.html', ['js/report-pdf.js', 'js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
+    for (let i = 0; i < 60 && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
+
+    // Edit legacy resident #3 demographics via Admin modal
+    p.d.querySelector('[data-act="editDemo"][data-id="' + RID(3) + '"]').click();
+    assert.ok(p.d.getElementById('demoModal').classList.contains('open'));
+    p.d.getElementById('demoDob').value = '2001-03-10';
+    p.d.getElementById('demoSex').value = 'Male';
+    p.d.getElementById('demoCivilStatus').value = 'Single';
+    p.d.getElementById('demoSave').click();
+    await wait(300);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(3) + '/dateOfBirth'), '2001-03-10');
+    assert.strictEqual(p.fb.getAt('residents/' + RID(3) + '/sexAtBirth'), 'Male');
+
+    // Open Reports section
+    p.d.querySelector('.nl[data-section="reports"]').click();
+    await wait(250);
+
+    // 1.1 Age Bracket + 1.2 Eligibility + 1.3 Sex
+    const ageTxt = p.d.getElementById('repAgeTbody').textContent;
+    assert.ok(ageTxt.includes('60+ (Senior Citizens)') && ageTxt.includes('30 - 44 (Adults)') && ageTxt.includes('18 - 29 (Young Adults)'));
+    assert.strictEqual(p.d.getElementById('repSexSummaryBadge').textContent, '2 M / 1 F');
+    const sexTxt = p.d.getElementById('repSexTbody').textContent;
+    assert.ok(/Male.*2/.test(sexTxt) && /Female.*1/.test(sexTxt));
+    p.d.getElementById('repEligCatSel').value = 'indigent';
+    p.d.getElementById('repEligCatSel').dispatchEvent(new p.w.Event('change'));
+    assert.ok(p.d.getElementById('repEligRosterTbody').textContent.includes('Renalyn') && !p.d.getElementById('repEligRosterTbody').textContent.includes('Nestor'));
+
+    // 2.1 DSWD Annex N RDS
+    assert.strictEqual(p.d.getElementById('repRdsCountBadge').textContent, '2 claimed');
+    const rdsRows = [...p.d.querySelectorAll('#repRdsTbody tr')];
+    assert.strictEqual(rdsRows.length, 2);
+    assert.ok(rdsRows[0].textContent.includes('Carino') && rdsRows[0].textContent.includes('Renalyn') && rdsRows[0].textContent.includes('1992'));
+    assert.ok(rdsRows[1].textContent.includes('Ignacio') && rdsRows[1].textContent.includes('Sr.') && rdsRows[1].textContent.includes('Noodles'));
+    assert.ok(p.d.getElementById('repRdsMetaPreview').textContent.includes('San Marcelino') && p.d.getElementById('repRdsSigPreview').textContent.includes('Submitted by:'));
+
+    // Head of the Families filtered by Purok 3
+    p.d.getElementById('repHofPurokSel').value = 'Purok 3';
+    p.d.getElementById('repHofPurokSel').dispatchEvent(new p.w.Event('change'));
+    assert.strictEqual(p.d.getElementById('repHofTitle').textContent, 'HEAD OF THE FAMILIES (PUROK 3)');
+    assert.strictEqual(p.d.getElementById('repHofCountBadge').textContent, '2 heads');
+    assert.ok(p.d.getElementById('repHofTbody').textContent.includes('10/23/1992') && p.d.getElementById('repHofTbody').textContent.includes('SINGLE'));
+
+    // PDF generation checks (Demographics, Annex N RDS, Head of the Families)
+    if (p.w.URL) { p.w.URL.createObjectURL = () => 'blob:mock'; p.w.URL.revokeObjectURL = () => {}; }
+    const demoPdf = await p.w.BarangayReports.downloadBrgyPdf(p.w.BarangayReports.buildDemographicsPdfModel('all', seed.claims.evt_rds, 'all'), 'demo.pdf');
+    assert.ok(Buffer.from(demoPdf.bytes).toString('latin1').startsWith('%PDF-1.4'));
+    const rdsPdf = await p.w.BarangayReports.downloadBrgyPdf(p.w.BarangayReports.buildAnnexNPdfModel(seed.events.evt_rds, { region: 'Region III', province: 'Zambales', city: 'San Marcelino', barangay: 'Sta. Fe', evacCenter: 'Sta. Fe Gym', disaster: 'Typhoon Relief Ops', occurrence: '2026-11-27', distDate: '2026-11-27', submittedBy: 'Ana Admin', certifiedBy: 'Brgy. Capt' }, p.w.BarangayReports.buildRdsRows(seed.claims.evt_rds)), 'rds.pdf');
+    const rdsStr = Buffer.from(rdsPdf.bytes).toString('latin1');
+    assert.ok(rdsStr.startsWith('%PDF-1.4') && rdsStr.trimEnd().endsWith('%%EOF') && rdsStr.includes('ANNEX N'));
+    const hofPdf = await p.w.BarangayReports.downloadBrgyPdf(p.w.BarangayReports.buildHofPdfModel('Purok 3', p.w.BarangayReports.buildHofRows('Purok 3', 'all', {})), 'hof.pdf');
+    assert.ok(Buffer.from(hofPdf.bytes).toString('latin1').replace(/\\([()])/g, '$1').includes('HEAD OF THE FAMILIES (PUROK 3)'));
+    assert.deepStrictEqual(p.errors, []);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

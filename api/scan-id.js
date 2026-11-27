@@ -9,6 +9,7 @@
 
 var GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'];
 var VALID_SUFFIXES = { 'jr': 'Jr.', 'jr.': 'Jr.', 'sr': 'Sr.', 'sr.': 'Sr.', 'ii': 'II', 'iii': 'III', 'iv': 'IV' };
+var MONTHS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
 var VALID_ID_TYPES = [
   'PhilSys ID',
   'Barangay ID',
@@ -32,12 +33,62 @@ var SCAN_PROMPT = [
   '4. For purok: return "Purok 1", "Purok 2", "Purok 3", "Purok 4", or "Purok 5" if Purok or Zone 1-5 appears in the address, otherwise "".',
   '5. For idType: identify what type of Philippine ID or document is shown and return ONLY one of:',
   '   "PhilSys ID", "Barangay ID", "Barangay Certificate", "Voter\'s ID", "PWD ID", "Senior ID", "4Ps ID", "Driver\'s License", "Passport", or "" if unclear.',
-  '6. Respond with ONLY a JSON object with these exact string keys:',
-  '   "idType", "firstName", "middleName", "lastName", "suffix", "purok", "streetOrLandmark", "fullAddress"'
+  '6. For dateOfBirth: return exact birth date formatted strictly as "YYYY-MM-DD" if clearly printed on the ID, otherwise "".',
+  '7. For sexAtBirth: return "Male" or "Female" if sex/gender is clearly printed on the ID, otherwise "".',
+  '8. For civilStatus: return "Single", "Married", "Widowed", or "Separated" if clearly printed on the ID, otherwise "".',
+  '9. Respond with ONLY a JSON object with these exact string keys:',
+  '   "idType", "firstName", "middleName", "lastName", "suffix", "dateOfBirth", "sexAtBirth", "civilStatus", "purok", "streetOrLandmark", "fullAddress"'
 ].join('\n');
 
 function safeStr(v, max) {
   return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>`{}]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 120);
+}
+
+function validYmd(y, m, d) {
+  if (!(y >= 1900 && y <= new Date().getFullYear() && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return '';
+  var dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
+  if (dt.getTime() > Date.now()) return '';
+  return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
+}
+
+function normalizeDob(rawDob) {
+  var s = safeStr(rawDob, 40);
+  if (!s) return '';
+  var iso = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/.exec(s);
+  if (iso) return validYmd(+iso[1], +iso[2], +iso[3]);
+  var slash = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/.exec(s);
+  if (slash) {
+    var a = +slash[1], b = +slash[2], y = +slash[3];
+    return a > 12 ? validYmd(y, b, a) : (b > 12 ? validYmd(y, a, b) : validYmd(y, a, b));
+  }
+  var words = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(s);
+  if (words && MONTHS[words[1].toLowerCase()]) {
+    return validYmd(+words[3], MONTHS[words[1].toLowerCase()], +words[2]);
+  }
+  var words2 = /^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/.exec(s);
+  if (words2 && MONTHS[words2[2].toLowerCase()]) {
+    return validYmd(+words2[3], MONTHS[words2[2].toLowerCase()], +words2[1]);
+  }
+  return '';
+}
+
+function normalizeSex(rawSex) {
+  var low = safeStr(rawSex, 20).toLowerCase();
+  if (!low) return '';
+  if (low === 'm' || low === 'male' || low === 'lalaki') return 'Male';
+  if (low === 'f' || low === 'female' || low === 'babae') return 'Female';
+  return '';
+}
+
+function normalizeCivilStatus(rawCs) {
+  var low = safeStr(rawCs, 24).toLowerCase();
+  if (!low) return '';
+  if (/single|unmarried|binata|dalaga/.test(low)) return 'Single';
+  if (/married|kasal/.test(low)) return 'Married';
+  if (/widow|biyud/.test(low)) return 'Widowed';
+  if (/separat|hiwalay/.test(low)) return 'Separated';
+  return '';
 }
 
 function normalizePurok(purokStr, fullAddr) {
@@ -77,6 +128,9 @@ function normalizeFields(raw) {
     middleName: mid,
     lastName: safeStr(r.lastName, 60),
     suffix: VALID_SUFFIXES[sfxKey] || '',
+    dateOfBirth: normalizeDob(r.dateOfBirth),
+    sexAtBirth: normalizeSex(r.sexAtBirth),
+    civilStatus: normalizeCivilStatus(r.civilStatus),
     purok: normalizePurok(r.purok, fullAddress),
     streetOrLandmark: safeStr(r.streetOrLandmark, 140),
     fullAddress: fullAddress
@@ -181,6 +235,9 @@ var defaultHandler = createScanHandler();
 defaultHandler.createScanHandler = createScanHandler;
 defaultHandler.normalizeFields = normalizeFields;
 defaultHandler.normalizeIdType = normalizeIdType;
+defaultHandler.normalizeDob = normalizeDob;
+defaultHandler.normalizeSex = normalizeSex;
+defaultHandler.normalizeCivilStatus = normalizeCivilStatus;
 defaultHandler.parseDataUrl = parseDataUrl;
 
 module.exports = defaultHandler;

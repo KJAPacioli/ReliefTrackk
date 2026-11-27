@@ -370,6 +370,39 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     assert.strictEqual(run("isValidPHMobile('0912-345-6789')"), true); assert.strictEqual(run("isValidPHMobile('+639123456789')"), true);
     assert.strictEqual(run("isValidPHMobile('12345')"), false); assert.strictEqual(run("isValidPHMobile('0812345678901')"), false);
   });
+  await t('demographics: cleanDateOfBirth, computeAge, ageBracketOf, splitResidentName, registerResident & updateResidentDemographics', async () => {
+    const { fb, run } = load(); await run("currentStaff.role='admin'");
+    assert.strictEqual(run("cleanDateOfBirth('1985-04-20')"), '1985-04-20');
+    assert.strictEqual(run("cleanDateOfBirth('2026-02-31')"), null);
+    assert.strictEqual(run("cleanDateOfBirth('2099-01-01')"), null);
+    assert.strictEqual(run("cleanDateOfBirth('1890-01-01')"), null);
+    assert.strictEqual(run("computeAge('2000-06-15','2026-06-14')"), 25);
+    assert.strictEqual(run("computeAge('2000-06-15','2026-06-15')"), 26);
+    assert.strictEqual(run("ageBracketOf('2018-01-01','2026-06-15')"), '0-12');
+    assert.strictEqual(run("ageBracketOf('2011-01-01','2026-06-15')"), '13-17');
+    assert.strictEqual(run("ageBracketOf('2002-01-01','2026-06-15')"), '18-29');
+    assert.strictEqual(run("ageBracketOf('1986-01-01','2026-06-15')"), '30-44');
+    assert.strictEqual(run("ageBracketOf('1970-01-01','2026-06-15')"), '45-59');
+    assert.strictEqual(run("ageBracketOf('1958-01-01','2026-06-15')"), '60+');
+    assert.strictEqual(run("ageBracketOf('')"), 'Unspecified');
+    assert.strictEqual(JSON.stringify(run("splitResidentName({name:'Juan Santos Dela Cruz Jr.'})")), JSON.stringify({ lastName: 'Cruz', firstName: 'Juan', middleName: 'Santos Dela', suffix: 'Jr.' }));
+    assert.strictEqual(JSON.stringify(run("splitResidentName({lastName:'Dela Cruz',firstName:'Juan',middleName:'Santos',suffix:'Jr.'})")), JSON.stringify({ lastName: 'Dela Cruz', firstName: 'Juan', middleName: 'Santos', suffix: 'Jr.' }));
+
+    const reg = await run("registerResident({name:'David Dela Cruz Balario',firstName:'David',middleName:'Dela Cruz',lastName:'Balario',dateOfBirth:'1979-07-12',sexAtBirth:'Male',civilStatus:'Married',address:'Purok 3, Sta. Fe',contact:'09171112222',purok:'Purok 3',familySize:4,vulnerabilityStatus:'indigent',idType:'Barangay ID'})");
+    const rec = fb.getAt('residents/' + reg.rid);
+    assert.strictEqual(rec.lastName, 'Balario'); assert.strictEqual(rec.dateOfBirth, '1979-07-12');
+    assert.strictEqual(rec.sexAtBirth, 'Male'); assert.strictEqual(rec.civilStatus, 'Married');
+
+    let badDob = null; try { await run("registerResident({name:'Bad Dob',address:'Purok 1',contact:'09179998888',familySize:1,vulnerabilityStatus:'none',dateOfBirth:'2099-05-05'})"); } catch (e) { badDob = e; }
+    assert.strictEqual(badDob && badDob.code, 'relief/bad-dob');
+    let badSex = null; try { await run("registerResident({name:'Bad Sex',address:'Purok 1',contact:'09179998887',familySize:1,vulnerabilityStatus:'none',sexAtBirth:'Other'})"); } catch (e) { badSex = e; }
+    assert.strictEqual(badSex && badSex.code, 'relief/bad-sex');
+
+    await run("updateResidentDemographics('" + reg.rid + "',{firstName:'David',middleName:'Dela Cruz',lastName:'Balario',suffix:'Sr.',dateOfBirth:'1960-01-25',sexAtBirth:'Male',civilStatus:'Widowed'})");
+    assert.strictEqual(fb.getAt('residents/' + reg.rid + '/suffix'), 'Sr.');
+    assert.strictEqual(fb.getAt('residents/' + reg.rid + '/civilStatus'), 'Widowed');
+    assert.ok(Object.values(fb.getAt('auditTrail') || {}).some((a) => a.action === 'UPDATE_DEMOGRAPHICS'));
+  });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

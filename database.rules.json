@@ -82,6 +82,27 @@
         "householdHead": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
         },
+        "firstName": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "middleName": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "lastName": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
+        "suffix": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 15"
+        },
+        "dateOfBirth": {
+          ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/))"
+        },
+        "sexAtBirth": {
+          ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Male' || newData.val() === 'Female')"
+        },
+        "civilStatus": {
+          ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Single' || newData.val() === 'Married' || newData.val() === 'Widowed' || newData.val() === 'Separated')"
+        },
         "idType": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
         },

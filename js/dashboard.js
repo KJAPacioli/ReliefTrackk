@@ -145,6 +145,7 @@
       dupCounts = {};
       allResidents.forEach(function (x) { var k = normName(x.name) + '|' + normName(x.address); dupCounts[k] = (dupCounts[k] || 0) + 1; });
       renderDashboard(); renderResidents(); renderSummaryTable(); updateAiStats();
+      if ($('sec-reports') && $('sec-reports').classList.contains('active')) renderReports();
       if (isAdmin && !phoneMigrationDone) {   // give already-registered households a phone-based recovery key (idempotent)
         phoneMigrationDone = true;
         ensurePhoneLookups(allResidents).then(function (res) { if (res.migrated || res.conflicts) console.info('Phone recovery index:', res); }).catch(function (e) { phoneMigrationDone = false; console.warn('Phone recovery migration skipped:', e && e.message); });
@@ -181,11 +182,21 @@
       }
       renderEventSelectors(); rerenderClaimViews();
     }
-    function rerenderClaimViews() { renderDashboard(); renderResidents(); renderSummaryTable(); renderScanEventInfo(); updateAiStats(); }
+    function rerenderClaimViews() {
+      renderDashboard(); renderResidents(); renderSummaryTable(); renderScanEventInfo(); updateAiStats();
+      if ($('sec-reports') && $('sec-reports').classList.contains('active')) renderReports();
+    }
     function renderEventSelectors() {
       var d = distEvents(), labels = { upcoming: 'upcoming', ongoing: 'ONGOING', completed: 'completed', cancelled: 'cancelled' };
       var html = d.length ? d.map(function (e) { return '<option value="' + esc(e.id) + '"' + (e.id === activeEventId ? ' selected' : '') + '>' + esc(e.title) + ' (' + (labels[e.status] || e.status) + ')</option>'; }).join('') : '<option value="">No distribution event yet</option>';
       ['dashEventSel', 'scanEventSel'].forEach(function (id) { var s = $(id); if (s) s.innerHTML = html; });
+      ['repDemoEventSel', 'repRdsEventSel'].forEach(function (id) {
+        var s = $(id); if (!s) return;
+        var prev = s.value;
+        var hasPrev = prev && d.some(function (e) { return e.id === prev; });
+        var selId = hasPrev ? prev : activeEventId;
+        s.innerHTML = d.length ? d.map(function (e) { return '<option value="' + esc(e.id) + '"' + (e.id === selId ? ' selected' : '') + '>' + esc(e.title) + ' (' + (labels[e.status] || e.status) + ')</option>'; }).join('') : '<option value="">No distribution event yet</option>';
+      });
     }
     ['dashEventSel', 'scanEventSel'].forEach(function (id) { $(id).addEventListener('change', function (e) { setActiveEvent(e.target.value); }); });
 
@@ -415,11 +426,17 @@
         if (isAdmin) {
           if (!r.idVerified) btns += actBtn('verify', r.id, r.idPhoto ? 'Review Photo' : 'Verify ID', 'background:#d4eeff;color:#1a6aaa;margin-bottom:3px;') + '<br/>';
           btns += !r.eligible ? actBtn('approve', r.id, 'Approve', 'background:#d4f4e0;color:#0e7a35;') : actBtn('revoke', r.id, 'Revoke', 'background:#fff0cc;color:#996600;');
-          btns += ' ' + actBtn('portal', r.id, r.qrToken ? 'Reissue QR' : 'Issue QR', 'background:#eee;color:#444;') + ' ' + actBtn('purok', r.id, 'Purok', 'background:#eef5e8;color:#2d5a1b;');
+          btns += ' ' + actBtn('portal', r.id, r.qrToken ? 'Reissue QR' : 'Issue QR', 'background:#eee;color:#444;') + ' ' + actBtn('purok', r.id, 'Purok', 'background:#eef5e8;color:#2d5a1b;') + ' ' + actBtn('editDemo', r.id, 'Info / DOB', 'background:#e8f4fc;color:#1a6aaa;');
         }
         if (r.eligible && !claimed && canClaim) btns += ' ' + actBtn('mark', r.id, 'Distribute', '', 'mk');
         if (isAdmin) btns += ' ' + actBtn('del', r.id, 'Delete', '', 'dl');
-        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.66rem;color:var(--text-muted);display:inline-block;max-width:240px;line-height:1.35;">' + residentAddrLine(r) + '</span></td>' +
+        var ageVal = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+        var demoParts = [];
+        if (ageVal !== null) demoParts.push('Age ' + ageVal);
+        if (r.sexAtBirth) demoParts.push(r.sexAtBirth === 'Male' ? 'M' : r.sexAtBirth === 'Female' ? 'F' : r.sexAtBirth);
+        if (r.civilStatus) demoParts.push(r.civilStatus);
+        var demoLine = demoParts.length ? esc(demoParts.join(' · ')) : 'Demographics not set';
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.66rem;color:var(--text-muted);display:inline-block;max-width:240px;line-height:1.35;">' + residentAddrLine(r) + '</span><br/><span style="font-size:.63rem;color:#4a6a35;">' + demoLine + '</span></td>' +
           '<td style="text-align:center;">' + (r.familySize || 1) + '</td><td>' + vst + '</td><td>' + idCell + '</td><td>' + eligCell + '</td><td>' + statusBadge + '</td>' +
           '<td>' + esc(r.contact || '—') + '</td><td>' + fmtDate(r.registeredAt) + '</td><td style="white-space:nowrap;">' + btns + '</td></tr>';
       }).join('');
@@ -489,6 +506,36 @@
       run('Saving...', function () { return updateResidentPurok(id, v); }, function () { $('purokModal').classList.remove('open'); purokEditId = null; });
     });
 
+    // ── Edit demographics & split name modal ─────────────────
+    var demoEditId = null;
+    if ($('demoCancel')) $('demoCancel').addEventListener('click', function () { $('demoModal').classList.remove('open'); demoEditId = null; });
+    if ($('demoSave')) $('demoSave').addEventListener('click', function () {
+      var id = demoEditId; if (!id) return;
+      var dob = $('demoDob').value.trim();
+      if (dob && typeof cleanDateOfBirth === 'function' && cleanDateOfBirth(dob) === null) {
+        return alert('Enter a valid birth date (YYYY-MM-DD, not in the future).');
+      }
+      run('Saving demographics...', function () {
+        var payload = {
+          lastName: $('demoLastName').value,
+          firstName: $('demoFirstName').value,
+          middleName: $('demoMiddleName').value,
+          suffix: $('demoSuffix').value,
+          dateOfBirth: dob,
+          sexAtBirth: $('demoSex').value,
+          civilStatus: $('demoCivilStatus').value
+        };
+        return updateResidentDemographics(id, payload).then(function (res) {
+          var r = allResidents.find(function (x) { return x.id === id; });
+          if (r && res && res.fields) Object.assign(r, res.fields);
+          renderResidents();
+          if ($('sec-reports') && $('sec-reports').classList.contains('active')) renderReports();
+        });
+      }, function () {
+        $('demoModal').classList.remove('open'); demoEditId = null;
+      });
+    });
+
     // ── Portal access modal ──────────────────────────────────
     $('portalCloseBtn').addEventListener('click', function () { $('portalModal').classList.remove('open'); });
 
@@ -554,6 +601,20 @@
         var sel = $('purokSelect'); sel.innerHTML = PUROK_OPTIONS.map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('');
         if (PUROK_OPTIONS.indexOf(purokOf(pr)) !== -1) sel.value = purokOf(pr);
         $('purokModal').classList.add('open'); return;
+      }
+      if (act === 'editDemo') {
+        var dr = allResidents.find(function (x) { return x.id === id; }); if (!dr) return;
+        demoEditId = id;
+        var sp = typeof splitResidentName === 'function' ? splitResidentName(dr) : { lastName: '', firstName: '', middleName: '', suffix: '' };
+        $('demoModalSub').textContent = dr.name + ' (' + (purokOf(dr) || 'No valid purok') + ')';
+        $('demoLastName').value = sp.lastName || '';
+        $('demoFirstName').value = sp.firstName || '';
+        $('demoMiddleName').value = sp.middleName || '';
+        $('demoSuffix').value = sp.suffix || '';
+        $('demoDob').value = dr.dateOfBirth || '';
+        $('demoSex').value = dr.sexAtBirth || '';
+        $('demoCivilStatus').value = dr.civilStatus || '';
+        $('demoModal').classList.add('open'); return;
       }
       if (act === 'portal') {
         var r = allResidents.find(function (x) { return x.id === id; }); if (!r) return;
@@ -1193,8 +1254,522 @@
       if ($('aiTopCategoryCount') && top) $('aiTopCategoryCount').textContent = top.total + ' households';
     }
 
-    // ═══ REPORTS ═══
-    function renderReports() { renderSummaryTable(); renderLogTable(); renderEventSummary(); renderOrphans(); }
+    // ═══ REPORTS (Barangay Sta. Fe Demographics, DSWD Annex N RDS, Head of Families, & Logs) ═══
+    var repRdsLastEvtId = null;
+    function shortSex(s) { return s === 'Male' ? 'M' : (s === 'Female' ? 'F' : '—'); }
+    function fmtDobSlash(dobStr) {
+      var d = typeof cleanDateOfBirth === 'function' ? cleanDateOfBirth(dobStr) : '';
+      if (!d) return '—';
+      var p = d.split('-');
+      return p[1] + '/' + p[2] + '/' + p[0];
+    }
+    function resLookupMap() {
+      var m = {};
+      allResidents.forEach(function (r) { if (r && r.id) m[r.id] = r; });
+      return m;
+    }
+    function loadClaimsForRepEvent(evId, cb) {
+      if (!evId) return cb({});
+      if (evId === activeEventId) return cb(allClaims || {});
+      getClaims(evId).then(function (m) { cb(m || {}); }).catch(function () { cb({}); });
+    }
+    function filterByPurokScope(list, purokScope) {
+      if (!purokScope || purokScope === 'all') return list.slice();
+      return list.filter(function (r) { return purokScope === 'none' ? !purokOf(r) : purokOf(r) === purokScope; });
+    }
+    function printBrgySheet(html) {
+      var host = $('repPrintSheet');
+      if (!host) return;
+      host.innerHTML = html;
+      document.body.classList.add('printing-brgy-report');
+      var cleanupPrint = function () { document.body.classList.remove('printing-brgy-report'); };
+      window.addEventListener('afterprint', cleanupPrint, { once: true });
+      setTimeout(cleanupPrint, 2000);
+      if (typeof window.print === 'function') window.print();
+    }
+    function downloadBrgyPdf(model, filename) {
+      if (typeof ReportPDF === 'undefined' || typeof ReportPDF.build !== 'function') {
+        return Promise.reject(new Error('PDF generator is unavailable.'));
+      }
+      var logoP = typeof fetch === 'function'
+        ? fetch('barangay-logo.jpeg').then(function (r) { return r && r.ok ? r.arrayBuffer() : null; }).then(function (b) { return b ? new Uint8Array(b) : null; }).catch(function () { return null; })
+        : Promise.resolve(null);
+      return logoP.then(function (logo) {
+        var bytes = ReportPDF.build(model, { logo: logo });
+        dlBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+        return { name: filename, bytes: bytes };
+      });
+    }
+
+    function computeDemographicsData(purokScope, claimsMap, eligFilter) {
+      var list = filterByPurokScope(allResidents, purokScope);
+      var claims = claimsMap || {};
+      var ageMap = {};
+      var ageOrder = (typeof AGE_BRACKETS !== 'undefined' ? AGE_BRACKETS : [
+        { key: '0-12', label: '0 - 12 (Children)' }, { key: '13-17', label: '13 - 17 (Youth / Minors)' },
+        { key: '18-29', label: '18 - 29 (Young Adults)' }, { key: '30-44', label: '30 - 44 (Adults)' },
+        { key: '45-59', label: '45 - 59 (Middle-Aged)' }, { key: '60+', label: '60+ (Senior Citizens)' },
+        { key: 'Unspecified', label: 'Unspecified (No Birthdate)' }
+      ]);
+      ageOrder.forEach(function (b) { ageMap[b.key] = { key: b.key, label: b.label, male: 0, female: 0, unspec: 0, total: 0, eligible: 0, claimed: 0 }; });
+
+      var sexMap = {
+        Male: { label: 'Male', total: 0, eligible: 0, verified: 0, claimed: 0 },
+        Female: { label: 'Female', total: 0, eligible: 0, verified: 0, claimed: 0 },
+        Unspecified: { label: 'Unspecified', total: 0, eligible: 0, verified: 0, claimed: 0 }
+      };
+      var eligKeys = ['indigent', 'pwd', 'senior', 'disaster', 'none'];
+      var eligMap = {};
+      eligKeys.forEach(function (k) { eligMap[k] = { key: k, label: CATLABELS[k], total: 0, verified: 0, eligible: 0, claimed: 0 }; });
+
+      var specifiedDobCount = 0;
+      list.forEach(function (r) {
+        var isElig = !!(r.eligible && !r.revoked), isClaimed = !!claims[r.id], isVer = !!r.idVerified;
+        var sx = r.sexAtBirth === 'Male' ? 'Male' : (r.sexAtBirth === 'Female' ? 'Female' : 'Unspecified');
+        var br = typeof ageBracketOf === 'function' ? ageBracketOf(r.dateOfBirth) : 'Unspecified';
+        if (br !== 'Unspecified') specifiedDobCount++;
+        var ab = ageMap[br] || ageMap.Unspecified;
+        if (sx === 'Male') ab.male++; else if (sx === 'Female') ab.female++; else ab.unspec++;
+        ab.total++; if (isElig) ab.eligible++; if (isClaimed) ab.claimed++;
+
+        var sb = sexMap[sx];
+        sb.total++; if (isElig) sb.eligible++; if (isVer) sb.verified++; if (isClaimed) sb.claimed++;
+
+        var ek = eligMap[r.vulnerabilityStatus] ? r.vulnerabilityStatus : 'none';
+        var eb = eligMap[ek];
+        eb.total++; if (isVer) eb.verified++; if (isElig) eb.eligible++; if (isClaimed) eb.claimed++;
+      });
+
+      var roster = list.filter(function (r) {
+        if (!eligFilter || eligFilter === 'all') return r.vulnerabilityStatus && r.vulnerabilityStatus !== 'none';
+        return (eligMap[r.vulnerabilityStatus] ? r.vulnerabilityStatus : 'none') === eligFilter;
+      });
+      return { total: list.length, specifiedDobCount: specifiedDobCount, ageRows: ageOrder.map(function (b) { return ageMap[b.key]; }), sexRows: ['Male', 'Female', 'Unspecified'].map(function (k) { return sexMap[k]; }), eligRows: eligKeys.map(function (k) { return eligMap[k]; }), roster: roster, claims: claims };
+    }
+
+    var repDemoToken = 0;
+    function renderDemographicReports() {
+      var ageTb = $('repAgeTbody'), eligTb = $('repEligTbody'), rosterTb = $('repEligRosterTbody'), sexTb = $('repSexTbody');
+      if (!ageTb || !eligTb || !sexTb) return;
+      var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
+      var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
+      var tk = ++repDemoToken;
+      loadClaimsForRepEvent(evId, function (claimsMap) {
+        if (tk !== repDemoToken) return;
+        var d = computeDemographicsData(pkScope, claimsMap, catFilter);
+        if ($('repDemoTotalBadge')) $('repDemoTotalBadge').textContent = d.total + ' households';
+        if ($('repAgeSummaryBadge')) $('repAgeSummaryBadge').textContent = d.specifiedDobCount + ' / ' + d.total + ' with birthdate';
+        if ($('repSexSummaryBadge')) $('repSexSummaryBadge').textContent = d.sexRows[0].total + ' M / ' + d.sexRows[1].total + ' F';
+
+        var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
+        ageTb.innerHTML = d.ageRows.map(function (x) {
+          var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+          return '<tr><td><strong>' + esc(x.label) + '</strong></td><td>' + x.male + '</td><td>' + x.female + '</td><td>' + x.unspec + '</td><td><strong>' + x.total + '</strong></td><td>' + x.eligible + '</td><td>' + x.claimed + '</td><td><div class="rep-mini-bar"><div class="rep-mini-track"><div class="rep-mini-fill" style="width:' + sh + '%;"></div></div><span>' + sh + '%</span></div></td></tr>';
+        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumAge.m + '</td><td>' + sumAge.f + '</td><td>' + sumAge.u + '</td><td>' + sumAge.t + '</td><td>' + sumAge.e + '</td><td>' + sumAge.c + '</td><td>' + (d.total ? '100%' : '0%') + '</td></tr>';
+
+        var sumEl = d.eligRows.reduce(function (a, x) { a.t += x.total; a.v += x.verified; a.e += x.eligible; a.c += x.claimed; return a; }, { t: 0, v: 0, e: 0, c: 0 });
+        eligTb.innerHTML = d.eligRows.map(function (x) {
+          var pend = Math.max(0, x.eligible - x.claimed), cov = x.eligible ? Math.round(x.claimed / x.eligible * 100) : 0;
+          return '<tr><td><strong>' + esc(x.label) + '</strong></td><td>' + x.total + '</td><td>' + x.verified + '</td><td>' + x.eligible + '</td><td>' + x.claimed + '</td><td>' + pend + '</td><td>' + cov + '%</td></tr>';
+        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumEl.t + '</td><td>' + sumEl.v + '</td><td>' + sumEl.e + '</td><td>' + sumEl.c + '</td><td>' + Math.max(0, sumEl.e - sumEl.c) + '</td><td>' + (sumEl.e ? Math.round(sumEl.c / sumEl.e * 100) : 0) + '%</td></tr>';
+
+        if (rosterTb) {
+          rosterTb.innerHTML = d.roster.length ? d.roster.map(function (r, idx) {
+            var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+            var st = claimsMap[r.id] ? 'Claimed' : (r.revoked ? 'Revoked' : (r.eligible ? 'Eligible' : 'Pending'));
+            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(purokOf(r) || 'Unassigned') + '</td><td>' + (age !== null ? age : '—') + '</td><td>' + shortSex(r.sexAtBirth) + '</td><td>' + esc(VSTATUS[r.vulnerabilityStatus] || 'General') + '</td><td>' + (r.idVerified ? 'Yes' : 'No') + '</td><td>' + esc(st) + '</td></tr>';
+          }).join('') : '<tr class="es"><td colspan="8">No matching households for this category filter.</td></tr>';
+        }
+
+        var sumSex = d.sexRows.reduce(function (a, x) { a.t += x.total; a.e += x.eligible; a.v += x.verified; a.c += x.claimed; return a; }, { t: 0, e: 0, v: 0, c: 0 });
+        sexTb.innerHTML = d.sexRows.map(function (x) {
+          var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+          return '<tr><td><strong>' + esc(x.label) + '</strong></td><td>' + x.total + '</td><td>' + x.eligible + '</td><td>' + x.verified + '</td><td>' + x.claimed + '</td><td><div class="rep-mini-bar"><div class="rep-mini-track"><div class="rep-mini-fill" style="width:' + sh + '%;"></div></div><span>' + sh + '%</span></div></td></tr>';
+        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumSex.t + '</td><td>' + sumSex.e + '</td><td>' + sumSex.v + '</td><td>' + sumSex.c + '</td><td>' + (d.total ? '100%' : '0%') + '</td></tr>';
+      });
+    }
+
+    function getRdsMeta(ev) {
+      return {
+        region: ($('repRdsRegion') && $('repRdsRegion').value.trim()) || 'Region III',
+        province: ($('repRdsProvince') && $('repRdsProvince').value.trim()) || 'Zambales',
+        city: ($('repRdsCity') && $('repRdsCity').value.trim()) || 'San Marcelino',
+        barangay: ($('repRdsBarangay') && $('repRdsBarangay').value.trim()) || 'Sta. Fe',
+        evacCenter: ($('repRdsEvacCenter') && $('repRdsEvacCenter').value.trim()) || (ev && ev.location) || 'Barangay Sta. Fe Hall',
+        disaster: ($('repRdsDisaster') && $('repRdsDisaster').value.trim()) || (ev && ev.title) || 'Relief Distribution',
+        occurrence: ($('repRdsOccurrence') && $('repRdsOccurrence').value.trim()) || (ev && ev.eventDate) || '—',
+        distDate: (ev && ev.eventDate) || (typeof localDateStr === 'function' ? localDateStr() : ''),
+        submittedBy: ($('repRdsSubmittedBy') && $('repRdsSubmittedBy').value.trim()) || (adminName + ' / Barangay Staff'),
+        certifiedBy: ($('repRdsCertifiedBy') && $('repRdsCertifiedBy').value.trim()) || 'LSWDO Head / Punong Barangay'
+      };
+    }
+
+    function buildRdsRows(claimsMap) {
+      var byId = resLookupMap(), entries = [];
+      Object.keys(claimsMap || {}).forEach(function (rid) {
+        var c = claimsMap[rid] || {}, r = byId[rid] || null;
+        var baseName = r ? r : { name: c.name || '' };
+        var sp = typeof splitResidentName === 'function' ? splitResidentName(baseName) : { lastName: '', firstName: baseName.name || '', middleName: '', suffix: '' };
+        var dob = r && typeof cleanDateOfBirth === 'function' ? cleanDateOfBirth(r.dateOfBirth) : '';
+        var dParts = dob ? dob.split('-') : ['', '', ''];
+        var deps = Math.max(0, (Number(r ? r.familySize : c.familySize) || 1) - 1);
+        var items = Array.isArray(c.items) ? c.items : [];
+        var kind = items.map(function (it) { return it.name; }).filter(Boolean).join(', ') || '—';
+        var qtyUnit = items.map(function (it) { return it.qty + ' ' + (it.unit || ''); }).filter(Boolean).join(', ') || '—';
+        entries.push({
+          rid: rid,
+          lastName: sp.lastName || '—',
+          firstName: sp.firstName || '—',
+          middleName: sp.middleName || '',
+          suffix: sp.suffix || '',
+          yyyy: dParts[0] || '',
+          mm: dParts[1] || '',
+          dd: dParts[2] || '',
+          dependents: deps,
+          kindType: kind,
+          qtyUnit: qtyUnit,
+          claimedAt: c.at || c.legacyAt || '',
+          claimedByStaff: c.by || ''
+        });
+      });
+      entries.sort(function (a, b) {
+        var cmp = a.lastName.localeCompare(b.lastName);
+        return cmp !== 0 ? cmp : a.firstName.localeCompare(b.firstName);
+      });
+      return entries;
+    }
+
+    var repRdsToken = 0;
+    function renderRdsReport() {
+      var tbody = $('repRdsTbody'), metaHost = $('repRdsMetaPreview'), sigHost = $('repRdsSigPreview'), badge = $('repRdsCountBadge');
+      if (!tbody) return;
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      var ev = allEvents.find(function (e) { return e.id === evId; }) || null;
+      if (evId !== repRdsLastEvtId) {
+        repRdsLastEvtId = evId;
+        if ($('repRdsEvacCenter')) $('repRdsEvacCenter').value = (ev && ev.location) || 'Barangay Sta. Fe Hall';
+        if ($('repRdsDisaster')) $('repRdsDisaster').value = (ev && ev.title) || '';
+        if ($('repRdsOccurrence') && !$('repRdsOccurrence').value) $('repRdsOccurrence').value = (ev && ev.eventDate) || '';
+        if ($('repRdsSubmittedBy') && !$('repRdsSubmittedBy').value) $('repRdsSubmittedBy').value = adminName + ' / Barangay Staff';
+        if ($('repRdsCertifiedBy') && !$('repRdsCertifiedBy').value) $('repRdsCertifiedBy').value = 'Punong Barangay / LSWDO Head';
+      }
+      var meta = getRdsMeta(ev);
+      if (metaHost) {
+        metaHost.innerHTML = '<div><strong>Region:</strong><span>' + esc(meta.region) + '</span></div>' +
+          '<div><strong>Name of Evacuation Center:</strong><span>' + esc(meta.evacCenter) + '</span></div>' +
+          '<div><strong>Province:</strong><span>' + esc(meta.province) + '</span></div>' +
+          '<div><strong>Type of Disaster:</strong><span>' + esc(meta.disaster) + '</span></div>' +
+          '<div><strong>City/Municipality:</strong><span>' + esc(meta.city) + '</span></div>' +
+          '<div><strong>Date of Occurrence:</strong><span>' + esc(meta.occurrence) + '</span></div>' +
+          '<div><strong>Barangay:</strong><span>' + esc(meta.barangay) + '</span></div>' +
+          '<div><strong>Date of Relief Distribution:</strong><span>' + esc(meta.distDate || '—') + '</span></div>';
+      }
+      if (sigHost) {
+        sigHost.innerHTML = '<div class="lgu-sig-block"><div>Submitted by:</div><div class="lgu-sig-line">' + esc(meta.submittedBy) + '</div><div class="lgu-sig-role">Signature over printed Name · LSWDO Staff / Brgy. Captain</div></div>' +
+          '<div class="lgu-sig-block"><div>Certified True &amp; Correct:</div><div class="lgu-sig-line">' + esc(meta.certifiedBy) + '</div><div class="lgu-sig-role">Signature over printed Name · LSWDO Head / Requesting Party</div></div>';
+      }
+      if (!evId) {
+        if (badge) badge.textContent = '0 claimed';
+        tbody.innerHTML = '<tr class="es"><td colspan="12">Select a distribution event to generate DSWD Annex N.</td></tr>';
+        return;
+      }
+      var tk = ++repRdsToken;
+      loadClaimsForRepEvent(evId, function (claimsMap) {
+        if (tk !== repRdsToken) return;
+        var rows = buildRdsRows(claimsMap);
+        if (badge) badge.textContent = rows.length + ' claimed';
+        if (!rows.length) {
+          tbody.innerHTML = '<tr class="es"><td colspan="12">No beneficiaries have claimed for this event yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(function (r, i) {
+          return '<tr><td style="text-align:center;">' + (i + 1) + '</td><td>' + esc(r.lastName) + '</td><td>' + esc(r.firstName) + '</td><td>' + esc(r.middleName) + '</td><td>' + esc(r.suffix) + '</td>' +
+            '<td style="text-align:center;">' + esc(r.yyyy) + '</td><td style="text-align:center;">' + esc(r.mm) + '</td><td style="text-align:center;">' + esc(r.dd) + '</td>' +
+            '<td style="text-align:center;">' + r.dependents + '</td><td>' + esc(r.kindType) + '</td><td>' + esc(r.qtyUnit) + '</td>' +
+            '<td class="sig-cell"><div style="border-bottom:1px solid #888;height:14px;margin-bottom:2px;"></div><span>QR Claimed' + (r.claimedAt ? ' · ' + esc(fmtDate(r.claimedAt)) : '') + '</span></td></tr>';
+        }).join('');
+      });
+    }
+
+    function buildHofRows(purokScope, statusMode, claimsMap) {
+      var list = filterByPurokScope(allResidents, purokScope);
+      if (statusMode === 'eligible') list = list.filter(function (r) { return r.eligible && !r.revoked; });
+      else if (statusMode === 'claimed') list = list.filter(function (r) { return !!(claimsMap && claimsMap[r.id]); });
+
+      var rows = list.map(function (r) {
+        var sp = typeof splitResidentName === 'function' ? splitResidentName(r) : { lastName: '', firstName: r.name || '', middleName: '', suffix: '' };
+        var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+        return {
+          lastName: sp.lastName || '—',
+          firstName: sp.firstName || '—',
+          middleName: sp.middleName || '',
+          suffix: sp.suffix || '',
+          dobDisplay: fmtDobSlash(r.dateOfBirth),
+          ageDisplay: age !== null ? String(age) : '—',
+          sexDisplay: shortSex(r.sexAtBirth),
+          civilStatusDisplay: r.civilStatus ? r.civilStatus.toUpperCase() : '—',
+          purok: purokOf(r) || 'Unassigned'
+        };
+      });
+      rows.sort(function (a, b) {
+        var cmp = a.lastName.localeCompare(b.lastName);
+        return cmp !== 0 ? cmp : a.firstName.localeCompare(b.firstName);
+      });
+      return rows;
+    }
+
+    var repHofToken = 0;
+    function renderHofReport() {
+      var tbody = $('repHofTbody'), titleEl = $('repHofTitle'), badge = $('repHofCountBadge');
+      if (!tbody) return;
+      var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
+      var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED PUROK' : pkScope.toUpperCase());
+      if (titleEl) titleEl.textContent = 'HEAD OF THE FAMILIES (' + scopeTxt + ')';
+
+      var renderWith = function (claimsMap) {
+        var rows = buildHofRows(pkScope, stMode, claimsMap);
+        if (badge) badge.textContent = rows.length + (rows.length === 1 ? ' head' : ' heads');
+        tbody.innerHTML = rows.length ? rows.map(function (r, i) {
+          return '<tr><td style="text-align:center;">' + (i + 1) + '</td><td><strong>' + esc(r.lastName) + '</strong></td><td>' + esc(r.firstName) + '</td><td>' + esc(r.middleName) + '</td><td>' + esc(r.suffix) + '</td>' +
+            '<td style="text-align:center;">' + esc(r.dobDisplay) + '</td><td style="text-align:center;">' + esc(r.ageDisplay) + '</td><td style="text-align:center;">' + esc(r.sexDisplay) + '</td><td style="text-align:center;">' + esc(r.civilStatusDisplay) + '</td></tr>';
+        }).join('') : '<tr class="es"><td colspan="9">No household records matching this filter.</td></tr>';
+      };
+      if (stMode !== 'claimed') return renderWith({});
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      var tk = ++repHofToken;
+      loadClaimsForRepEvent(evId, function (m) { if (tk === repHofToken) renderWith(m); });
+    }
+
+    function buildDemographicsPdfModel(purokScope, claimsMap, catFilter) {
+      var d = computeDemographicsData(purokScope, claimsMap, catFilter);
+      var scopeLbl = purokScope === 'all' ? 'All Puroks (1-5)' : (purokScope === 'none' ? 'Unassigned Purok' : purokScope);
+      return {
+        title: 'Barangay Sta. Fe Demographic & Eligibility Report',
+        subtitle: 'Scope: ' + scopeLbl,
+        lines: ['Barangay Sta. Fe, San Marcelino, Zambales', 'Total Registered Households: ' + d.total + ' | With Birthdate: ' + d.specifiedDobCount],
+        sections: [
+          {
+            heading: '1.1 Beneficiaries by Age Bracket',
+            blocks: [{
+              type: 'table',
+              headers: ['Age Bracket', 'Male', 'Female', 'Unspec.', 'Total', 'Eligible', 'Claimed', 'Share'],
+              widths: [0.3, 0.09, 0.1, 0.1, 0.1, 0.1, 0.1, 0.11],
+              rows: d.ageRows.map(function (x) {
+                var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+                return [x.label, String(x.male), String(x.female), String(x.unspec), String(x.total), String(x.eligible), String(x.claimed), sh + '%'];
+              })
+            }]
+          },
+          {
+            heading: '1.2 Beneficiaries by Eligibility (4Ps, PWDs, Senior Citizen)',
+            blocks: [{
+              type: 'table',
+              headers: ['Eligibility Group', 'Total', 'Verified', 'Eligible', 'Claimed', 'Pending', 'Coverage'],
+              widths: [0.34, 0.1, 0.11, 0.11, 0.11, 0.11, 0.12],
+              rows: d.eligRows.map(function (x) {
+                var pend = Math.max(0, x.eligible - x.claimed), cov = x.eligible ? Math.round(x.claimed / x.eligible * 100) : 0;
+                return [x.label, String(x.total), String(x.verified), String(x.eligible), String(x.claimed), String(pend), cov + '%'];
+              })
+            }]
+          },
+          {
+            heading: '1.3 Beneficiaries by Sex-at-Birth',
+            blocks: [{
+              type: 'table',
+              headers: ['Sex-at-Birth', 'Total', 'Eligible', 'Verified', 'Claimed', 'Share'],
+              widths: [0.3, 0.14, 0.14, 0.14, 0.14, 0.14],
+              rows: d.sexRows.map(function (x) {
+                var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+                return [x.label, String(x.total), String(x.eligible), String(x.verified), String(x.claimed), sh + '%'];
+              })
+            }]
+          }
+        ],
+        footer: 'Generated by ReliefTrack Admin Portal'
+      };
+    }
+
+    function buildAnnexNPdfModel(ev, meta, rows) {
+      return {
+        title: 'ANNEX N - RELIEF DISTRIBUTION SHEET (RDS)',
+        subtitle: 'Department of Social Welfare and Development',
+        lines: [
+          'Region: ' + meta.region + ' | Province: ' + meta.province + ' | City/Municipality: ' + meta.city + ' | Barangay: ' + meta.barangay,
+          'Evacuation Center / Venue: ' + meta.evacCenter + ' | Type of Disaster: ' + meta.disaster,
+          'Date of Occurrence: ' + meta.occurrence + ' | Date of Relief Distribution: ' + meta.distDate + ' | Total Served: ' + rows.length
+        ],
+        sections: [
+          {
+            heading: 'Beneficiaries Who Claimed',
+            blocks: rows.length ? [{
+              type: 'table',
+              headers: ['No.', 'Last', 'First', 'Middle', 'Ext.', 'YYYY-MM-DD', 'Dep.', 'Kind/Type', 'Qty Unit', 'Remarks'],
+              widths: [0.05, 0.13, 0.13, 0.11, 0.06, 0.12, 0.06, 0.13, 0.11, 0.1],
+              rows: rows.map(function (r, i) {
+                var bday = r.yyyy ? (r.yyyy + '-' + r.mm + '-' + r.dd) : '-';
+                return [String(i + 1), r.lastName, r.firstName, r.middleName, r.suffix, bday, String(r.dependents), r.kindType, r.qtyUnit, 'QR Claimed'];
+              })
+            }] : [{ type: 'p', text: 'No beneficiaries claimed in this distribution event yet.', tone: 'note' }]
+          },
+          {
+            heading: 'Certification & Signatories',
+            blocks: [
+              { type: 'p', text: 'Submitted by (LSWDO Staff / Brgy. Captain): ' + meta.submittedBy },
+              { type: 'p', text: 'Certified True & Correct (LSWDO Head / Requesting Party): ' + meta.certifiedBy }
+            ]
+          }
+        ],
+        footer: 'DSWD Annex N Relief Distribution Sheet - Barangay Sta. Fe, San Marcelino, Zambales'
+      };
+    }
+
+    function buildHofPdfModel(purokScope, rows) {
+      var scopeTxt = purokScope === 'all' ? 'ALL PUROKS' : (purokScope === 'none' ? 'UNASSIGNED' : purokScope.toUpperCase());
+      return {
+        title: 'HEAD OF THE FAMILIES (' + scopeTxt + ')',
+        subtitle: 'Barangay Sta. Fe, San Marcelino, Zambales',
+        lines: ['Total Households Listed: ' + rows.length],
+        sections: [{
+          heading: 'Registered Household Heads',
+          blocks: rows.length ? [{
+            type: 'table',
+            headers: ['No.', 'Last Name', 'First Name', 'Middle Name', 'Ext', 'Date of Birth', 'Age', 'Sex', 'Civil Status'],
+            widths: [0.06, 0.16, 0.16, 0.15, 0.06, 0.14, 0.07, 0.07, 0.13],
+            rows: rows.map(function (r, i) {
+              return [String(i + 1), r.lastName, r.firstName, r.middleName, r.suffix, r.dobDisplay, r.ageDisplay, r.sexDisplay, r.civilStatusDisplay];
+            })
+          }] : [{ type: 'p', text: 'No household records found for this purok filter.', tone: 'note' }]
+        }],
+        footer: 'Barangay Sta. Fe Official Registry Extract'
+      };
+    }
+
+    ['repDemoEventSel', 'repDemoPurokSel', 'repEligCatSel'].forEach(function (id) {
+      var el = $(id); if (el) el.addEventListener('change', renderDemographicReports);
+    });
+    if ($('repRdsEventSel')) $('repRdsEventSel').addEventListener('change', function () { renderRdsReport(); if ($('repHofStatusSel') && $('repHofStatusSel').value === 'claimed') renderHofReport(); });
+    ['repRdsRegion', 'repRdsProvince', 'repRdsCity', 'repRdsBarangay', 'repRdsEvacCenter', 'repRdsDisaster', 'repRdsOccurrence', 'repRdsSubmittedBy', 'repRdsCertifiedBy'].forEach(function (id) {
+      var el = $(id); if (el) el.addEventListener('input', renderRdsReport);
+    });
+    ['repHofPurokSel', 'repHofStatusSel'].forEach(function (id) {
+      var el = $(id); if (el) el.addEventListener('change', renderHofReport);
+    });
+
+    if ($('repDemoPrintBtn')) $('repDemoPrintBtn').addEventListener('click', function () {
+      var bodyHtml = '<div class="lgu-doc-head"><div>Barangay Sta. Fe, San Marcelino, Zambales</div><div class="lgu-doc-title">BARANGAY DEMOGRAPHIC &amp; ELIGIBILITY REPORT</div></div>' + ($('repDemoPanel') ? $('repDemoPanel').querySelector('.rep-demo-grid').innerHTML : '');
+      printBrgySheet(bodyHtml);
+    });
+    if ($('repDemoPdfBtn')) $('repDemoPdfBtn').addEventListener('click', function () {
+      var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
+      var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
+      loadClaimsForRepEvent(evId, function (m) {
+        downloadBrgyPdf(buildDemographicsPdfModel(pkScope, m, catFilter), 'barangay-demographics-report.pdf').catch(function (e) { alert(e.message); });
+      });
+    });
+    if ($('repDemoCsvBtn')) $('repDemoCsvBtn').addEventListener('click', function () {
+      var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
+      var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      loadClaimsForRepEvent(evId, function (m) {
+        var d = computeDemographicsData(pkScope, m, 'all');
+        var rows = [['SECTION 1.1: AGE BRACKET', 'Male', 'Female', 'Unspecified', 'Total', 'Eligible', 'Claimed', 'Share %']].concat(
+          d.ageRows.map(function (x) { return [x.label, x.male, x.female, x.unspec, x.total, x.eligible, x.claimed, (d.total ? Math.round(x.total / d.total * 100) : 0) + '%']; }),
+          [[''], ['SECTION 1.2: ELIGIBILITY', 'Total', 'ID Verified', 'Eligible', 'Claimed', 'Pending', 'Coverage %']],
+          d.eligRows.map(function (x) { return [x.label, x.total, x.verified, x.eligible, x.claimed, Math.max(0, x.eligible - x.claimed), (x.eligible ? Math.round(x.claimed / x.eligible * 100) : 0) + '%']; }),
+          [[''], ['SECTION 1.3: SEX-AT-BIRTH', 'Total', 'Eligible', 'ID Verified', 'Claimed', 'Share %']],
+          d.sexRows.map(function (x) { return [x.label, x.total, x.eligible, x.verified, x.claimed, (d.total ? Math.round(x.total / d.total * 100) : 0) + '%']; })
+        );
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'barangay-demographics-report.csv');
+      });
+    });
+    if ($('repEligRosterCsvBtn')) $('repEligRosterCsvBtn').addEventListener('click', function () {
+      var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
+      var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
+      loadClaimsForRepEvent(evId, function (m) {
+        var d = computeDemographicsData(pkScope, m, catFilter);
+        var rows = [['No.', 'Full Name', 'Purok', 'Date of Birth', 'Age', 'Sex', 'Civil Status', 'Eligibility Group', 'ID Verified', 'Claim Status']].concat(
+          d.roster.map(function (r, idx) {
+            var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+            return [idx + 1, r.name, purokOf(r) || 'Unassigned', r.dateOfBirth || '', age !== null ? age : '', r.sexAtBirth || '', r.civilStatus || '', VSTATUS[r.vulnerabilityStatus] || 'General', r.idVerified ? 'Yes' : 'No', m[r.id] ? 'Claimed' : (r.eligible ? 'Eligible' : 'Pending')];
+          })
+        );
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'barangay-eligibility-roster.csv');
+      });
+    });
+
+    if ($('repRdsPrintBtn')) $('repRdsPrintBtn').addEventListener('click', function () {
+      if ($('repRdsSheetPreview')) printBrgySheet($('repRdsSheetPreview').innerHTML);
+    });
+    if ($('repRdsPdfBtn')) $('repRdsPdfBtn').addEventListener('click', function () {
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      var ev = allEvents.find(function (e) { return e.id === evId; }) || null;
+      loadClaimsForRepEvent(evId, function (m) {
+        downloadBrgyPdf(buildAnnexNPdfModel(ev, getRdsMeta(ev), buildRdsRows(m)), 'dswd-annex-n-rds.pdf').catch(function (e) { alert(e.message); });
+      });
+    });
+    if ($('repRdsCsvBtn')) $('repRdsCsvBtn').addEventListener('click', function () {
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      var ev = allEvents.find(function (e) { return e.id === evId; }) || null;
+      var meta = getRdsMeta(ev);
+      loadClaimsForRepEvent(evId, function (m) {
+        var rdsRows = buildRdsRows(m);
+        var rows = [
+          ['ANNEX N - RELIEF DISTRIBUTION SHEET (RDS)'],
+          ['Region', meta.region, 'Evacuation Center', meta.evacCenter],
+          ['Province', meta.province, 'Type of Disaster', meta.disaster],
+          ['City/Municipality', meta.city, 'Date of Occurrence', meta.occurrence],
+          ['Barangay', meta.barangay, 'Date of Relief Distribution', meta.distDate],
+          ['No.', 'LAST', 'FIRST', 'MIDDLE', 'EXT.', 'yyyy', 'mm', 'Dd', 'NO. OF DEPENDENT(s)', 'Kind/Type', 'Quantity Unit', 'Signature/Remarks']
+        ].concat(rdsRows.map(function (r, i) {
+          return [i + 1, r.lastName, r.firstName, r.middleName, r.suffix, r.yyyy, r.mm, r.dd, r.dependents, r.kindType, r.qtyUnit, 'QR Claimed'];
+        }), [[''], ['Submitted by:', meta.submittedBy], ['Certified True & Correct:', meta.certifiedBy]]);
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'dswd-annex-n-rds.csv');
+      });
+    });
+
+    if ($('repHofPrintBtn')) $('repHofPrintBtn').addEventListener('click', function () {
+      if ($('repHofSheetPreview')) printBrgySheet($('repHofSheetPreview').innerHTML);
+    });
+    if ($('repHofPdfBtn')) $('repHofPdfBtn').addEventListener('click', function () {
+      var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      loadClaimsForRepEvent(stMode === 'claimed' ? evId : '', function (m) {
+        downloadBrgyPdf(buildHofPdfModel(pkScope, buildHofRows(pkScope, stMode, m)), 'head-of-the-families.pdf').catch(function (e) { alert(e.message); });
+      });
+    });
+    if ($('repHofCsvBtn')) $('repHofCsvBtn').addEventListener('click', function () {
+      var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
+      var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
+      loadClaimsForRepEvent(stMode === 'claimed' ? evId : '', function (m) {
+        var hofRows = buildHofRows(pkScope, stMode, m);
+        var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED' : pkScope.toUpperCase());
+        var rows = [
+          ['HEAD OF THE FAMILIES (' + scopeTxt + ')'],
+          ['NO.', 'LAST NAME', 'FIRST NAME', 'MIDDLE NAME', 'EXT', 'DATE OF BIRTH', 'AGE', 'SEX', 'CIVIL STATUS']
+        ].concat(hofRows.map(function (r, i) {
+          return [i + 1, r.lastName, r.firstName, r.middleName, r.suffix, r.dobDisplay, r.ageDisplay, r.sexDisplay, r.civilStatusDisplay];
+        }));
+        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'head-of-the-families.csv');
+      });
+    });
+
+    window.BarangayReports = {
+      render: renderReports,
+      computeDemographicsData: computeDemographicsData,
+      buildRdsRows: buildRdsRows,
+      buildHofRows: buildHofRows,
+      buildDemographicsPdfModel: buildDemographicsPdfModel,
+      buildAnnexNPdfModel: buildAnnexNPdfModel,
+      buildHofPdfModel: buildHofPdfModel,
+      downloadBrgyPdf: downloadBrgyPdf
+    };
+
+    function renderReports() { renderSummaryTable(); renderLogTable(); renderEventSummary(); renderOrphans(); renderDemographicReports(); renderRdsReport(); renderHofReport(); }
     function renderSummaryTable() {
       var tbody = $('summaryTbody'); if (!tbody) return;
       tbody.innerHTML = catStats().map(function (x) {
@@ -1241,13 +1816,26 @@
     }
     function csvCell(c) { var s = String(c == null ? '' : c); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
     function toCsv(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\n'); }
-    function dlBlob(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000); }
+    function dlBlob(blob, name) {
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+      var a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = name;
+      if (document.body) document.body.appendChild(a);
+      a.click();
+      if (document.body && a.parentNode === document.body) document.body.removeChild(a);
+      setTimeout(function () { if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url); }, 1000);
+    }
     var expC = $('exportCSV'), expJ = $('exportJSON'), expL = $('exportLog');
     if (expC) expC.addEventListener('click', function () {
       run('Exporting...', exportAll, function (data) {
         var perRes = {}; Object.keys(data.claims).forEach(function (eid) { Object.keys(data.claims[eid]).forEach(function (rid) { perRes[rid] = (perRes[rid] || 0) + 1; }); });
-        var rows = [['ID', 'Name', 'Address', 'Purok', 'Contact', 'Family Size', 'Category', 'ID Type', 'ID Verified', 'Eligible', 'Revoked', 'Approved By', 'Events Claimed', 'Registered At']].concat(
-          data.residents.map(function (r) { return [r.id, r.name, r.address, r.purok || '', r.contact || '', r.familySize || 1, r.vulnerabilityStatus || 'none', r.idType || '', r.idVerified ? 'Yes' : 'No', r.eligible ? 'Yes' : 'No', r.revoked ? 'Yes' : 'No', r.approvedBy || '', perRes[r.id] || 0, r.registeredAt]; }));
+        var rows = [['ID', 'Full Name', 'Last Name', 'First Name', 'Middle Name', 'Ext', 'Date of Birth', 'Age', 'Age Bracket', 'Sex-at-Birth', 'Civil Status', 'Address', 'Purok', 'Contact', 'Family Size', 'Category', 'ID Type', 'ID Verified', 'Eligible', 'Revoked', 'Approved By', 'Events Claimed', 'Registered At']].concat(
+          data.residents.map(function (r) {
+            var sp = typeof splitResidentName === 'function' ? splitResidentName(r) : { lastName: '', firstName: '', middleName: '', suffix: '' };
+            var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+            var br = typeof ageBracketOf === 'function' ? ageBracketOf(r.dateOfBirth) : '';
+            return [r.id, r.name, sp.lastName, sp.firstName, sp.middleName, sp.suffix, r.dateOfBirth || '', age !== null ? age : '', br, r.sexAtBirth || '', r.civilStatus || '', r.address, r.purok || '', r.contact || '', r.familySize || 1, r.vulnerabilityStatus || 'none', r.idType || '', r.idVerified ? 'Yes' : 'No', r.eligible ? 'Yes' : 'No', r.revoked ? 'Yes' : 'No', r.approvedBy || '', perRes[r.id] || 0, r.registeredAt];
+          }));
         dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'relieftrack-residents.csv');
       });
     });
@@ -1314,7 +1902,7 @@
       getAuditTrail().then(function (logs) {
         badge.textContent = logs.length + ' entries';
         if (!logs.length) { tbody.innerHTML = '<tr class="es"><td colspan="6">No entries.</td></tr>'; return; }
-        var cm = { REGISTER: '#3498db', DISTRIBUTE: '#27ae60', DELETE: '#e74c3c', APPROVE: '#27ae60', REVOKE: '#e67e22', BULK_APPROVE: '#2980b9', VERIFY_ID: '#1abc9c', UPDATE: '#f39c12', ADD_EVENT: '#9b59b6', UPDATE_EVENT: '#8e44ad', DELETE_EVENT: '#c0392b', POST_ANNOUNCEMENT: '#9b59b6', ADD_INVENTORY: '#16a085', RESTOCK: '#16a085', DELETE_INVENTORY: '#c0392b', RELEASE_STOCK: '#e67e22', CREATE_ACCOUNT: '#2980b9', CHANGE_ROLE: '#8e44ad', DELETE_ACCOUNT: '#c0392b', EXPORT: '#d35400', ISSUE_PORTAL: '#2c3e50', IMPORT_LEGACY: '#7f8c8d' };
+        var cm = { REGISTER: '#3498db', DISTRIBUTE: '#27ae60', DELETE: '#e74c3c', APPROVE: '#27ae60', REVOKE: '#e67e22', BULK_APPROVE: '#2980b9', VERIFY_ID: '#1abc9c', UPDATE: '#f39c12', UPDATE_DEMOGRAPHICS: '#2980b9', ADD_EVENT: '#9b59b6', UPDATE_EVENT: '#8e44ad', DELETE_EVENT: '#c0392b', POST_ANNOUNCEMENT: '#9b59b6', ADD_INVENTORY: '#16a085', RESTOCK: '#16a085', DELETE_INVENTORY: '#c0392b', RELEASE_STOCK: '#e67e22', CREATE_ACCOUNT: '#2980b9', CHANGE_ROLE: '#8e44ad', DELETE_ACCOUNT: '#c0392b', EXPORT: '#d35400', ISSUE_PORTAL: '#2c3e50', IMPORT_LEGACY: '#7f8c8d' };
         tbody.innerHTML = logs.slice(0, 1000).map(function (l, i) {
           var col = cm[l.action] || '#7f8c8d';
           return '<tr><td>' + (i + 1) + '</td><td><span style="background:' + col + '22;color:' + col + ';padding:2px 8px;border-radius:6px;font-size:.68rem;font-weight:800;">' + esc(l.action) + '</span></td><td>' + esc(l.entityType) + '</td><td>' + esc(l.label) + '</td><td>' + esc(l.performedBy) + '</td><td>' + fmtDate(l.timestamp) + '</td></tr>';

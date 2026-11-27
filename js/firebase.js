@@ -336,6 +336,70 @@ function portalProjection(r) {
   return p;
 }
 
+var SEX_OPTIONS = ['Male', 'Female'];
+var CIVIL_STATUS_OPTIONS = ['Single', 'Married', 'Widowed', 'Separated'];
+var AGE_BRACKETS = [
+  { key: '0-12', label: '0 - 12 (Children)' },
+  { key: '13-17', label: '13 - 17 (Youth / Minors)' },
+  { key: '18-29', label: '18 - 29 (Young Adults)' },
+  { key: '30-44', label: '30 - 44 (Adults)' },
+  { key: '45-59', label: '45 - 59 (Middle-Aged)' },
+  { key: '60+', label: '60+ (Senior Citizens)' },
+  { key: 'Unspecified', label: 'Unspecified (No Birthdate)' }
+];
+
+/** Strict YYYY-MM-DD birth date (1900 to today). '' is allowed = not set. Returns normalized string or null when invalid. */
+function cleanDateOfBirth(v) {
+  v = String(v == null ? '' : v).trim();
+  if (!v) return '';
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return null;
+  var y = +m[1], mo = +m[2], d = +m[3];
+  var dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  if (y < 1900 || dt.getTime() > Date.now()) return null;
+  return v;
+}
+
+/** Age in completed years relative to refDateStr (YYYY-MM-DD, defaults to local today). Returns integer or null. */
+function computeAge(dobStr, refDateStr) {
+  var dob = cleanDateOfBirth(dobStr);
+  if (!dob) return null;
+  var p = dob.split('-'), ref = cleanExpiry(refDateStr) || localDateStr(), r = ref.split('-');
+  var age = (+r[0]) - (+p[0]);
+  if ((+r[1]) < (+p[1]) || ((+r[1]) === (+p[1]) && (+r[2]) < (+p[2]))) age--;
+  return age >= 0 ? age : null;
+}
+
+/** Demographic age bracket for Barangay Sta. Fe reports. */
+function ageBracketOf(dobStr, refDateStr) {
+  var age = computeAge(dobStr, refDateStr);
+  if (age === null) return 'Unspecified';
+  if (age <= 12) return '0-12';
+  if (age <= 17) return '13-17';
+  if (age <= 29) return '18-29';
+  if (age <= 44) return '30-44';
+  if (age <= 59) return '45-59';
+  return '60+';
+}
+
+/** Returns { lastName, firstName, middleName, suffix } using stored fields or parsed legacy full name. */
+function splitResidentName(r) {
+  r = r || {};
+  var fn = clean(r.firstName, 60), mn = clean(r.middleName, 60), ln = clean(r.lastName, 60), sfx = clean(r.suffix, 15);
+  if (ln || fn) return { lastName: ln, firstName: fn, middleName: mn, suffix: sfx };
+  var full = clean(r.name, 120);
+  if (!full) return { lastName: '', firstName: '', middleName: '', suffix: '' };
+  var parts = full.split(/\s+/);
+  if (parts.length && /^(jr\.?|sr\.?|ii|iii|iv)$/i.test(parts[parts.length - 1])) {
+    var rawSfx = parts.pop().toLowerCase();
+    sfx = ({ jr: 'Jr.', 'jr.': 'Jr.', sr: 'Sr.', 'sr.': 'Sr.', ii: 'II', iii: 'III', iv: 'IV' })[rawSfx] || rawSfx;
+  }
+  if (parts.length === 1) return { lastName: parts[0], firstName: '', middleName: '', suffix: sfx };
+  if (parts.length === 2) return { lastName: parts[1], firstName: parts[0], middleName: '', suffix: sfx };
+  return { lastName: parts[parts.length - 1], firstName: parts[0], middleName: parts.slice(1, -1).join(' '), suffix: sfx };
+}
+
 /**
  * Registers a household. Writes /residents, /portal and /lookup in ONE atomic update.
  * `pending` lets a retry re-use the same ids so a repeated submit cannot create a second record.
@@ -344,6 +408,15 @@ function registerResident(data, pending) {
   var rid = pending && pending.rid ? pending.rid : genId('res');
   var token = pending && pending.token ? pending.token : newToken();
   if (data.purok && PUROK_OPTIONS.indexOf(data.purok) === -1) return Promise.reject(fail('bad-purok'));
+  var dob = cleanDateOfBirth(data.dateOfBirth);
+  if (dob === null) return Promise.reject(fail('bad-dob'));
+  var sex = String(data.sexAtBirth || '').trim();
+  if (sex && SEX_OPTIONS.indexOf(sex) === -1) return Promise.reject(fail('bad-sex'));
+  var civilStatus = String(data.civilStatus || '').trim();
+  if (civilStatus && CIVIL_STATUS_OPTIONS.indexOf(civilStatus) === -1) return Promise.reject(fail('bad-civil-status'));
+  var split = splitResidentName({
+    firstName: data.firstName, middleName: data.middleName, lastName: data.lastName, suffix: data.suffix, name: data.name
+  });
   return phoneKeyFor(data.name, data.contact).then(function (lk) {
     // The same name + mobile number is already registered (a different submission): do not create a second record.
     return db.ref('lookup/' + lk).once('value').then(function (ex) {
@@ -354,7 +427,10 @@ function registerResident(data, pending) {
     var resident = {
       id: rid, name: data.name, address: data.address, contact: data.contact,
       purok: data.purok || '', familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
-      householdHead: data.name, idType: data.idType || '', idVerified: false,
+      householdHead: data.name, firstName: split.firstName, middleName: split.middleName,
+      lastName: split.lastName, suffix: split.suffix,
+      dateOfBirth: dob, sexAtBirth: sex, civilStatus: civilStatus,
+      idType: data.idType || '', idVerified: false,
       eligible: false, eligibilityReason: 'Pending admin approval', revoked: false,
       idPhotoStatus: data.idPhoto ? 'pending' : (data.idPhotoStatus || 'pending'),
       idPhotoRejectReason: '',
@@ -497,6 +573,33 @@ function updateResidentPurok(id, purok) {
     var up = {}; addResidentUpdates(up, r, { purok: purok, updatedAt: SERVER_TS });
     auditOps(up, 'UPDATE', 'resident', id, r.name + ': purok ' + (r.purok || '—') + ' → ' + purok);
     return db.ref().update(up).then(function () { return { changed: true }; });
+  });
+}
+/** Admin: update split name parts and Barangay demographic fields (Birthdate, Sex-at-Birth, Civil Status). */
+function updateResidentDemographics(id, f) {
+  f = f || {};
+  var dob = cleanDateOfBirth(f.dateOfBirth);
+  if (dob === null) return Promise.reject(fail('bad-dob'));
+  var sex = String(f.sexAtBirth || '').trim();
+  if (sex && SEX_OPTIONS.indexOf(sex) === -1) return Promise.reject(fail('bad-sex'));
+  var cs = String(f.civilStatus || '').trim();
+  if (cs && CIVIL_STATUS_OPTIONS.indexOf(cs) === -1) return Promise.reject(fail('bad-civil-status'));
+  return getResidentById(id).then(function (r) {
+    if (!r) throw fail('missing-resident');
+    var fields = {
+      firstName: clean(f.firstName, 60),
+      middleName: clean(f.middleName, 60),
+      lastName: clean(f.lastName, 60),
+      suffix: clean(f.suffix, 15),
+      dateOfBirth: dob,
+      sexAtBirth: sex,
+      civilStatus: cs,
+      updatedAt: SERVER_TS
+    };
+    var up = {};
+    addResidentUpdates(up, r, fields);
+    auditOps(up, 'UPDATE_DEMOGRAPHICS', 'resident', id, r.name + ': DOB ' + (dob || '-') + ', Sex ' + (sex || '-') + ', CS ' + (cs || '-'));
+    return db.ref().update(up).then(function () { return { updated: true, fields: fields }; });
   });
 }
 function addResidentUpdates(up, r, fields) {

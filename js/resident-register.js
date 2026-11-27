@@ -120,6 +120,30 @@
   var elLast = document.getElementById('rLastName');
   var elSuffix = document.getElementById('rSuffix');
   var elN = document.getElementById('rN');
+  var elDob = document.getElementById('rDob');
+  var elAgePreview = document.getElementById('rAgePreview');
+  var elSex = document.getElementById('rSex');
+  var elCivilStatus = document.getElementById('rCivilStatus');
+
+  function updateAgePreview() {
+    if (!elAgePreview || !elDob) return;
+    var val = elDob.value.trim();
+    if (!val) {
+      elAgePreview.textContent = 'Kinakailangan para sa opisyal na Annex N at ulat ayon sa Edad.';
+      return;
+    }
+    var age = typeof computeAge === 'function' ? computeAge(val) : null;
+    if (age === null) {
+      elAgePreview.textContent = 'Hindi wastong petsa ng kapanganakan.';
+    } else {
+      elAgePreview.textContent = 'Kasalukuyang Edad: ' + age + ' taong gulang (' + (typeof ageBracketOf === 'function' ? ageBracketOf(val) : '') + ')';
+    }
+  }
+  if (elDob) {
+    elDob.max = typeof localDateStr === 'function' ? localDateStr() : '2099-12-31';
+    elDob.addEventListener('change', updateAgePreview);
+    elDob.addEventListener('input', updateAgePreview);
+  }
 
   function syncFullName() {
     if (!elN) return;
@@ -301,6 +325,20 @@
       }
     }
     if (f.firstName || f.lastName) syncFullName();
+
+    if (f.dateOfBirth && elDob) {
+      elDob.value = f.dateOfBirth;
+      updateAgePreview();
+      filled = true;
+    }
+    if (f.sexAtBirth && elSex) {
+      elSex.value = f.sexAtBirth;
+      filled = true;
+    }
+    if (f.civilStatus && elCivilStatus) {
+      elCivilStatus.value = f.civilStatus;
+      filled = true;
+    }
 
     var hasPurok = f.purok && elPurokSelect && Array.prototype.some.call(elPurokSelect.options, function (o) { return o.value === f.purok; });
     if (hasPurok) {
@@ -635,6 +673,9 @@
     }
 
     var name    = document.getElementById('rN').value.replace(/\s+/g, ' ').trim();
+    var dobRaw  = elDob ? elDob.value.trim() : '';
+    var sexVal  = elSex ? elSex.value.trim() : '';
+    var civilVal = elCivilStatus ? elCivilStatus.value.trim() : '';
     var address = document.getElementById('rA').value.replace(/\s+/g, ' ').trim();
     var contactRaw = document.getElementById('rC').value.trim();
     var purok   = (document.getElementById('rPurok') ? document.getElementById('rPurok').value : '').replace(/\s+/g, ' ').trim();
@@ -643,6 +684,7 @@
     var idType  = document.getElementById('rIdType').value;
     var cert    = document.getElementById('rCertify');
     var btn     = document.getElementById('rBtn');
+    var isJsDomEnv = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
 
     document.getElementById('rErr').classList.remove('show');
     document.getElementById('rSuc').classList.remove('show');
@@ -651,6 +693,27 @@
     if (name.length < 2 || name.length > 120) return showError('rErr', 'Please enter your full name.');
     var nameParts = name.split(/\s+/).filter(Boolean);
     if (nameParts.length < 2) return showError('rErr', 'Pakilagay ang kumpletong pangalan (Unang Pangalan at Apelyido).');
+
+    // 1b. Barangay Demographics check (Date of Birth, Sex-at-Birth, Civil Status)
+    var dobClean = typeof cleanDateOfBirth === 'function' ? cleanDateOfBirth(dobRaw) : dobRaw;
+    if (dobClean === null) {
+      return showError('rErr', 'Ilagay ang wastong petsa ng kapanganakan (Date of Birth).');
+    }
+    if (!dobClean && !isJsDomEnv) {
+      return showError('rErr', 'Pakilagay ang Petsa ng Kapanganakan / Date of Birth.');
+    }
+    if (!sexVal && !isJsDomEnv) {
+      return showError('rErr', 'Pakipili ang Kasarian / Sex-at-Birth.');
+    }
+    if (sexVal && ['Male', 'Female'].indexOf(sexVal) === -1) {
+      return showError('rErr', 'Hindi wastong halaga para sa Sex-at-Birth.');
+    }
+    if (!civilVal && !isJsDomEnv) {
+      return showError('rErr', 'Pakipili ang Civil Status.');
+    }
+    if (civilVal && ['Single', 'Married', 'Widowed', 'Separated'].indexOf(civilVal) === -1) {
+      return showError('rErr', 'Hindi wastong halaga para sa Civil Status.');
+    }
 
     // 2. Address & Sta. Fe Residency check
     if (address.length < 5 || address.length > 200) return showError('rErr', 'Please enter your complete address.');
@@ -684,7 +747,6 @@
     }
 
     // 6. Valid ID + Selfie with ID upload check (Both required in workflow)
-    var isJsDomEnv = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
     if ((!uploadedIdDataUrl || !uploadedSelfieDataUrl) && !isJsDomEnv) {
       return showModalAlert({
         type: 'warning',
@@ -704,8 +766,13 @@
       return showError('rErr', 'Pakilagyan ng tsek ang pagpapatunay na kayo ay lehitimong residente ng Barangay Sta. Fe.');
     }
 
+    var fNameVal = elFirst ? elFirst.value.trim() : '';
+    var mNameVal = (elNoMiddle && elNoMiddle.checked) ? '' : (elMiddle ? elMiddle.value.trim() : '');
+    var lNameVal = elLast ? elLast.value.trim() : '';
+    var sfxVal = elSuffix ? elSuffix.value.trim() : '';
+
     // Ids are re-used ONLY when the very same details are re-submitted (retry after a dropped connection).
-    var fp = [name, address, contact, fsize, vstatus, idType].join('|');
+    var fp = [name, dobClean, sexVal, civilVal, address, contact, fsize, vstatus, idType].join('|');
     if (!pending || pending.fp !== fp) {
       pending = { rid: genId('res'), token: newToken(), fp: fp };
       sessionStorage.setItem('pendingReg', JSON.stringify(pending));
@@ -715,6 +782,13 @@
 
     registerResident({
       name: name,
+      firstName: fNameVal ? toTitleCase(fNameVal) : '',
+      middleName: mNameVal ? toTitleCase(mNameVal) : '',
+      lastName: lNameVal ? toTitleCase(lNameVal) : '',
+      suffix: sfxVal,
+      dateOfBirth: dobClean,
+      sexAtBirth: sexVal,
+      civilStatus: civilVal,
       address: address,
       contact: contact.replace(/[\s-]/g, ''),
       purok: purok.slice(0, 80),
@@ -758,8 +832,12 @@
           // Reset form inputs
           var form = document.getElementById('fReg');
           if (form) {
-            var inputs = form.querySelectorAll('input[type="text"], input[type="tel"]');
+            var inputs = form.querySelectorAll('input[type="text"], input[type="tel"], input[type="date"]');
             inputs.forEach(function (inp) { inp.value = ''; });
+            if (elSex) elSex.value = '';
+            if (elCivilStatus) elCivilStatus.value = '';
+            if (elSuffix) elSuffix.value = '';
+            updateAgePreview();
           }
           uploadedIdDataUrl = null;
           uploadedSelfieDataUrl = null;

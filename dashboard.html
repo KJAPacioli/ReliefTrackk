@@ -324,6 +324,24 @@
   </div>
 </div>
 
+<!-- ── Edit demographics & split name modal ── -->
+<div class="modal-overlay" id="demoModal">
+  <div class="modal-box" style="max-width:480px;">
+    <div class="modal-title">Resident Demographics &amp; Name Format</div>
+    <div class="modal-sub" id="demoModalSub">—</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div><label class="fl2" for="demoLastName">Last Name</label><input class="dash-input" id="demoLastName" maxlength="60"/></div>
+      <div><label class="fl2" for="demoFirstName">First Name</label><input class="dash-input" id="demoFirstName" maxlength="60"/></div>
+      <div><label class="fl2" for="demoMiddleName">Middle Name</label><input class="dash-input" id="demoMiddleName" maxlength="60"/></div>
+      <div><label class="fl2" for="demoSuffix">Ext. / Suffix</label><select class="dash-input" id="demoSuffix"><option value="">None</option><option value="Jr.">Jr.</option><option value="Sr.">Sr.</option><option value="II">II</option><option value="III">III</option><option value="IV">IV</option></select></div>
+      <div style="grid-column:span 2;"><label class="fl2" for="demoDob">Date of Birth</label><input class="dash-input" type="date" id="demoDob"/></div>
+      <div><label class="fl2" for="demoSex">Sex-at-Birth</label><select class="dash-input" id="demoSex"><option value="">Unspecified</option><option value="Male">Male</option><option value="Female">Female</option></select></div>
+      <div><label class="fl2" for="demoCivilStatus">Civil Status</label><select class="dash-input" id="demoCivilStatus"><option value="">Unspecified</option><option value="Single">Single</option><option value="Married">Married</option><option value="Widowed">Widowed</option><option value="Separated">Separated</option></select></div>
+    </div>
+    <div class="modal-actions"><button class="modal-btn-close" id="demoCancel">Cancel</button><button class="bs" id="demoSave" style="margin:0;flex:1;">Save Demographics</button></div>
+  </div>
+</div>
+
 <!-- ── ID Verification Modal ── -->
 <div class="modal-overlay" id="idModal">
   <div class="modal-box" style="max-width:640px;">
@@ -895,6 +913,147 @@
       <button class="eb jsn" id="exportJSON">⬇️ Export Full JSON</button>
       <button class="eb jsn" id="exportLog">⬇️ Export Scan Log CSV</button>
     </div>
+
+    <!-- ══ 1.1 – 1.3 BARANGAY DEMOGRAPHIC & ELIGIBILITY REPORTS ══ -->
+    <div class="pn" id="repDemoPanel" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Barangay Sta. Fe Demographic &amp; Eligibility Reports</span><span class="pb" id="repDemoTotalBadge">0 households</span></div>
+      <div class="rep-toolbar">
+        <div class="rep-field"><label for="repDemoEventSel">Distribution Event (Claimed Count)</label><select class="dash-input" id="repDemoEventSel"><option value="">Selected dashboard event</option></select></div>
+        <div class="rep-field" style="max-width:180px;"><label for="repDemoPurokSel">Purok Filter</label><select class="dash-input" id="repDemoPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select></div>
+        <div class="rep-actions">
+          <button type="button" class="tbn mk" id="repDemoPrintBtn">Print Demographics</button>
+          <button type="button" class="tbn mk" id="repDemoPdfBtn">Download Demographics PDF</button>
+          <button type="button" class="tbn mk" id="repDemoCsvBtn">Export Demographics CSV</button>
+        </div>
+      </div>
+      <div class="rep-demo-grid">
+        <div class="rep-subcard">
+          <div class="rep-subhead"><h4>1.1 Beneficiaries by Age Bracket</h4><span class="pb" id="repAgeSummaryBadge">0 specified</span></div>
+          <div class="tw"><table><thead><tr><th>Age Bracket</th><th>Male</th><th>Female</th><th>Unspecified</th><th>Total</th><th>Eligible</th><th>Claimed</th><th>Share %</th></tr></thead>
+            <tbody id="repAgeTbody"><tr class="es"><td colspan="8">Loading...</td></tr></tbody>
+          </table></div>
+        </div>
+
+        <div class="rep-subcard">
+          <div class="rep-subhead"><h4>1.2 Beneficiaries by Eligibility (4Ps, PWDs, Senior Citizen, Disaster)</h4>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select class="dash-input" id="repEligCatSel" style="height:32px;min-width:175px;font-size:.74rem;">
+                <option value="all">All Priority Groups</option>
+                <option value="indigent">Indigent / 4Ps Only</option>
+                <option value="pwd">PWD Only</option>
+                <option value="senior">Senior Citizen Only</option>
+                <option value="disaster">Disaster-Affected Only</option>
+                <option value="none">General / Regular Only</option>
+              </select>
+              <button type="button" class="tbn mk" id="repEligRosterCsvBtn" style="padding:5px 10px;">Export Roster CSV</button>
+            </div>
+          </div>
+          <div class="tw"><table><thead><tr><th>Eligibility Group</th><th>Total</th><th>ID Verified</th><th>Eligible</th><th>Claimed</th><th>Pending</th><th>Coverage %</th></tr></thead>
+            <tbody id="repEligTbody"><tr class="es"><td colspan="7">Loading...</td></tr></tbody>
+          </table></div>
+          <div class="tw" style="border-top:1px solid #e1eed6;max-height:220px;overflow-y:auto;"><table><thead><tr><th>#</th><th>Full Name</th><th>Purok</th><th>Age</th><th>Sex</th><th>Category</th><th>ID Verified</th><th>Status</th></tr></thead>
+            <tbody id="repEligRosterTbody"><tr class="es"><td colspan="8">No matching households.</td></tr></tbody>
+          </table></div>
+        </div>
+
+        <div class="rep-subcard">
+          <div class="rep-subhead"><h4>1.3 Beneficiaries by Sex-at-Birth</h4><span class="pb" id="repSexSummaryBadge">0 M / 0 F</span></div>
+          <div class="tw"><table><thead><tr><th>Sex-at-Birth</th><th>Total Registered</th><th>Eligible</th><th>ID Verified</th><th>Claimed</th><th>Share %</th></tr></thead>
+            <tbody id="repSexTbody"><tr class="es"><td colspan="6">Loading...</td></tr></tbody>
+          </table></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ 2.1 OFFICIAL DSWD ANNEX N — RELIEF DISTRIBUTION SHEET (RDS) ══ -->
+    <div class="pn" id="repRdsPanel" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">2.1 Relief Distribution Sheet (DSWD Annex N Format)</span><span class="pb" id="repRdsCountBadge">0 claimed</span></div>
+      <div class="rep-toolbar">
+        <div class="rep-field"><label for="repRdsEventSel">Distribution Event</label><select class="dash-input" id="repRdsEventSel"><option value="">No distribution event yet</option></select></div>
+        <div class="rep-actions">
+          <button type="button" class="bs" id="repRdsPrintBtn" style="margin:0;width:auto;height:36px;padding:0 16px;font-size:.74rem;">Print Annex N (RDS)</button>
+          <button type="button" class="tbn mk" id="repRdsPdfBtn" style="height:36px;padding:0 14px;">Download Annex N PDF</button>
+          <button type="button" class="tbn mk" id="repRdsCsvBtn" style="height:36px;padding:0 14px;">Export Annex N CSV</button>
+        </div>
+      </div>
+      <div class="rds-meta-grid">
+        <div class="rep-field"><label for="repRdsRegion">Region</label><input class="dash-input" id="repRdsRegion" value="Region III"/></div>
+        <div class="rep-field"><label for="repRdsProvince">Province</label><input class="dash-input" id="repRdsProvince" value="Zambales"/></div>
+        <div class="rep-field"><label for="repRdsCity">City / Municipality</label><input class="dash-input" id="repRdsCity" value="San Marcelino"/></div>
+        <div class="rep-field"><label for="repRdsBarangay">Barangay</label><input class="dash-input" id="repRdsBarangay" value="Sta. Fe"/></div>
+        <div class="rep-field"><label for="repRdsEvacCenter">Name of Evacuation Center / Venue</label><input class="dash-input" id="repRdsEvacCenter" value="Barangay Sta. Fe Hall"/></div>
+        <div class="rep-field"><label for="repRdsDisaster">Type of Disaster / Relief Event</label><input class="dash-input" id="repRdsDisaster" value=""/></div>
+        <div class="rep-field"><label for="repRdsOccurrence">Date of Occurrence</label><input class="dash-input" id="repRdsOccurrence" placeholder="e.g. 2026-11-25"/></div>
+        <div class="rep-field"><label for="repRdsSubmittedBy">Submitted by (Printed Name)</label><input class="dash-input" id="repRdsSubmittedBy" value=""/></div>
+        <div class="rep-field" style="grid-column:span 2;"><label for="repRdsCertifiedBy">Certified True &amp; Correct (Printed Name)</label><input class="dash-input" id="repRdsCertifiedBy" value=""/></div>
+      </div>
+      <div class="lgu-sheet-wrap" id="repRdsSheetPreview">
+        <div class="lgu-doc-annex">ANNEX N</div>
+        <div class="lgu-doc-head">
+          <div>Republic of the Philippines</div>
+          <div>Department of Social Welfare and Development</div>
+          <div class="lgu-doc-title">RELIEF DISTRIBUTION SHEET (RDS)</div>
+        </div>
+        <div class="lgu-info-pairs" id="repRdsMetaPreview"></div>
+        <table class="lgu-table">
+          <thead>
+            <tr>
+              <th rowspan="2">No.</th>
+              <th colspan="4">NAME OF BENEFICIARY</th>
+              <th colspan="3">BIRTHDAY</th>
+              <th rowspan="2">NO. OF DEPENDENT(s)</th>
+              <th colspan="2">ASSISTANCE PROVIDED</th>
+              <th rowspan="2">SIGNATURE/THUMBMARK<br/><span style="font-weight:600;font-size:.6rem;text-transform:none;">Received Food and Non-Food Items in Good Condition</span></th>
+            </tr>
+            <tr>
+              <th>LAST</th><th>FIRST</th><th>MIDDLE</th><th>EXT.</th>
+              <th>yyyy</th><th>mm</th><th>Dd</th>
+              <th>Kind/Type</th><th>Quantity Unit</th>
+            </tr>
+          </thead>
+          <tbody id="repRdsTbody"><tr class="es"><td colspan="12">Select a distribution event to view beneficiaries who claimed.</td></tr></tbody>
+        </table>
+        <div class="lgu-signatories" id="repRdsSigPreview"></div>
+      </div>
+    </div>
+
+    <!-- ══ OFFICIAL HEAD OF THE FAMILIES REPORT ══ -->
+    <div class="pn" id="repHofPanel" style="margin-bottom:14px;">
+      <div class="ph"><span class="ptit">Head of the Families Registry Sheet (Barangay Format)</span><span class="pb" id="repHofCountBadge">0 heads</span></div>
+      <div class="rep-toolbar">
+        <div class="rep-field" style="max-width:200px;"><label for="repHofPurokSel">Purok / Sheet Scope</label><select class="dash-input" id="repHofPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">Unassigned</option></select></div>
+        <div class="rep-field" style="max-width:220px;"><label for="repHofStatusSel">Include Households</label><select class="dash-input" id="repHofStatusSel"><option value="all">All Registered Households</option><option value="eligible">Eligible / Approved Only</option><option value="claimed">Claimed (Selected Event)</option></select></div>
+        <div class="rep-actions">
+          <button type="button" class="tbn mk" id="repHofPrintBtn">Print Head of Families</button>
+          <button type="button" class="tbn mk" id="repHofPdfBtn">Download Head of Families PDF</button>
+          <button type="button" class="tbn mk" id="repHofCsvBtn">Export Head of Families CSV</button>
+        </div>
+      </div>
+      <div class="lgu-sheet-wrap" id="repHofSheetPreview">
+        <div class="lgu-doc-head">
+          <div class="lgu-doc-title" id="repHofTitle">HEAD OF THE FAMILIES (ALL PUROKS)</div>
+        </div>
+        <table class="lgu-table">
+          <thead class="hof-head">
+            <tr>
+              <th rowspan="2">NO.</th>
+              <th colspan="4">NAME</th>
+              <th rowspan="2">DATE OF BIRTH</th>
+              <th rowspan="2">AGE</th>
+              <th rowspan="2">SEX</th>
+              <th rowspan="2">CIVIL STATUS</th>
+            </tr>
+            <tr>
+              <th>LAST NAME</th><th>FIRST NAME</th><th>MIDDLE NAME</th><th>EXT</th>
+            </tr>
+          </thead>
+          <tbody id="repHofTbody"><tr class="es"><td colspan="9">No household records yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="repPrintSheet" aria-hidden="true"></div>
+
     <div class="pn" style="margin-bottom:14px;">
       <div class="ph"><span class="ptit">Results by Distribution Event</span></div>
       <div class="tw"><table><thead><tr><th>Event</th><th>Date</th><th>Status</th><th>Households served</th><th>Items given</th></tr></thead>

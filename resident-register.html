@@ -67,7 +67,7 @@
 
           <div class="autofill-banner">
             <div class="autofill-banner-txt">
-              <strong>Auto-Fill gamit ang Valid ID:</strong> I-scan gamit ang camera o mag-upload ng ID photo upang awtomatikong matukoy ang <strong>Uri ng ID, Pangalan, at Address</strong>. Pakisuri na lamang at punan ang Mobile Number, Bilang ng Pamilya, Kategorya, at Live Selfie.
+              <strong>Auto-Fill gamit ang Valid ID:</strong> I-scan gamit ang camera o mag-upload ng ID photo upang awtomatikong matukoy ang <strong>Uri ng ID, Pangalan, Kapanganakan, Kasarian, at Address</strong>. Pakisuri na lamang at punan ang Mobile Number, Bilang ng Pamilya, Kategorya, at Live Selfie.
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="autofill-jump-btn" id="quickCamIdBtn">Scan ID (Camera)</button>
@@ -136,6 +136,40 @@
                       maxlength="120" />
                   </div>
                   <div class="field-hint">Awtomatikong binubuo o maaaring i-type nang direkta ang kumpletong pangalan.
+                  </div>
+                </div>
+
+                <!-- Barangay Required Demographics (Date of Birth, Sex-at-Birth, Civil Status) -->
+                <div class="fg" style="margin-bottom:10px;">
+                  <label class="fl" for="rDob">Petsa ng Kapanganakan / Date of Birth *</label>
+                  <div class="fw">
+                    <input type="date" id="rDob" max="2099-12-31" />
+                  </div>
+                  <div class="field-hint" id="rAgePreview">Kinakailangan para sa opisyal na Annex N at ulat ayon sa Edad.</div>
+                </div>
+
+                <div class="name-grid" style="margin-bottom:12px;">
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rSex">Kasarian / Sex-at-Birth *</label>
+                    <div class="fw">
+                      <select id="rSex" class="fw-select">
+                        <option value="">-- Piliin --</option>
+                        <option value="Male">Male (Lalaki)</option>
+                        <option value="Female">Female (Babae)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="fg" style="margin-bottom:0;">
+                    <label class="fl" for="rCivilStatus">Civil Status *</label>
+                    <div class="fw">
+                      <select id="rCivilStatus" class="fw-select">
+                        <option value="">-- Piliin --</option>
+                        <option value="Single">Single</option>
+                        <option value="Married">Married</option>
+                        <option value="Widowed">Widowed</option>
+                        <option value="Separated">Separated</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
