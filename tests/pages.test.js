@@ -957,7 +957,7 @@ const SEED = () => ({
       [RID(1)]: { residentId: RID(1), name: 'Nestor Bulanhigan Ignacio Sr.', at: 1700000000000, by: 'Ana Admin', items: [{ name: 'Rice', qty: 5, unit: 'kg' }, { name: 'Noodles', qty: 4, unit: 'pack' }] },
       [RID(2)]: { residentId: RID(2), name: 'Renalyn Flores Carino', at: 1700000005000, by: 'Ana Admin', items: [{ name: 'Rice', qty: 5, unit: 'kg' }] }
     } };
-    const p = await openPage('dashboard.html', ['js/report-pdf.js', 'js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
+    const p = await openPage('dashboard.html', ['js/report-pdf.js', 'js/xlsx-export.js', 'js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
     for (let i = 0; i < 60 && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
 
     // Edit legacy resident #3 demographics via Admin modal
@@ -1009,6 +1009,21 @@ const SEED = () => ({
     assert.ok(rdsStr.startsWith('%PDF-1.4') && rdsStr.trimEnd().endsWith('%%EOF') && rdsStr.includes('ANNEX N'));
     const hofPdf = await p.w.BarangayReports.downloadBrgyPdf(p.w.BarangayReports.buildHofPdfModel('Purok 3', p.w.BarangayReports.buildHofRows('Purok 3', 'all', {})), 'hof.pdf');
     assert.ok(Buffer.from(hofPdf.bytes).toString('latin1').replace(/\\([()])/g, '$1').includes('HEAD OF THE FAMILIES (PUROK 3)'));
+
+    // XLSX Excel workbook checks (title block, wide Col A, totals, merged headers)
+    assert.ok(p.d.getElementById('repDemoScopeLine').textContent.includes('Barangay-StaFe-Demographics-Report.xlsx'));
+    const demoData = p.w.BarangayReports.computeDemographicsData('all', seed.claims.evt_rds, 'all');
+    const demoXlsx = p.w.BarangayReports.downloadBrgyXlsx(p.w.BarangayReports.buildDemographicsXlsxSheets('Typhoon Relief Ops', 'all', 'all', demoData), 'Barangay-StaFe-Demographics-Report.xlsx');
+    const demoZip = Buffer.from(demoXlsx.bytes).toString('utf8');
+    assert.strictEqual(demoXlsx.bytes[0], 0x50); assert.strictEqual(demoXlsx.bytes[1], 0x4B);
+    assert.ok(demoZip.includes('xl/styles.xml') && demoZip.includes('xl/worksheets/sheet2.xml'));
+    assert.ok(demoZip.includes('<col min="1" max="1" width="36" customWidth="1"/>'), 'Column A uses wide custom width');
+    assert.ok(demoZip.includes('BARANGAY DEMOGRAPHIC &amp; ELIGIBILITY REPORT') && demoZip.includes('Total (Age Bracket)') && demoZip.includes('Total (Eligibility)') && demoZip.includes('Total (Sex-at-Birth)'));
+    const rdsXlsx = p.w.BarangayReports.downloadBrgyXlsx(p.w.BarangayReports.buildAnnexNXlsxSheets({ region: 'Region III', province: 'Zambales', city: 'San Marcelino', barangay: 'Sta. Fe', evacCenter: 'Sta. Fe Gym', disaster: 'Typhoon Relief Ops', occurrence: '2026-11-27', distDate: '2026-11-27', submittedBy: 'Ana Admin', certifiedBy: 'Brgy. Capt' }, p.w.BarangayReports.buildRdsRows(seed.claims.evt_rds)), 'DSWD-Annex-N-RDS.xlsx');
+    const rdsZip = Buffer.from(rdsXlsx.bytes).toString('utf8');
+    assert.ok(rdsZip.includes('RELIEF DISTRIBUTION SHEET (RDS)') && rdsZip.includes('NAME OF BENEFICIARY') && rdsZip.includes('Submitted by: Ana Admin'));
+    const hofXlsx = p.w.BarangayReports.downloadBrgyXlsx(p.w.BarangayReports.buildHofXlsxSheets('Purok 3', p.w.BarangayReports.buildHofRows('Purok 3', 'all', {})), 'Barangay-StaFe-Head-of-Families.xlsx');
+    assert.ok(Buffer.from(hofXlsx.bytes).toString('utf8').includes('HEAD OF THE FAMILIES (PUROK 3)'));
     assert.deepStrictEqual(p.errors, []);
   });
 

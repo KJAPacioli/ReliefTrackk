@@ -1361,6 +1361,11 @@
         if ($('repDemoTotalBadge')) $('repDemoTotalBadge').textContent = d.total + ' households';
         if ($('repAgeSummaryBadge')) $('repAgeSummaryBadge').textContent = d.specifiedDobCount + ' / ' + d.total + ' with birthdate';
         if ($('repSexSummaryBadge')) $('repSexSummaryBadge').textContent = d.sexRows[0].total + ' M / ' + d.sexRows[1].total + ' F';
+        if ($('repDemoScopeLine')) {
+          var demoEv = allEvents.find(function (e) { return e.id === evId; });
+          var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'No valid purok' : pkScope);
+          $('repDemoScopeLine').textContent = 'Event: ' + (demoEv ? demoEv.title : 'All Events') + ' | Scope: ' + scopeTxt + ' | Total: ' + d.total + ' households | Excel file: Barangay-StaFe-Demographics-Report.xlsx';
+        }
 
         var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
         ageTb.innerHTML = d.ageRows.map(function (x) {
@@ -1657,8 +1662,185 @@
       var el = $(id); if (el) el.addEventListener('change', renderHofReport);
     });
 
+    function buildDemographicsXlsxSheets(evTitle, pkScope, catFilter, d) {
+      var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'Unassigned Purok' : pkScope);
+      var todayTxt = typeof localDateStr === 'function' ? localDateStr() : '';
+      var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
+      var sumEl = d.eligRows.reduce(function (a, x) { a.t += x.total; a.v += x.verified; a.e += x.eligible; a.c += x.claimed; return a; }, { t: 0, v: 0, e: 0, c: 0 });
+      var sumSex = d.sexRows.reduce(function (a, x) { a.t += x.total; a.e += x.eligible; a.v += x.verified; a.c += x.claimed; return a; }, { t: 0, e: 0, v: 0, c: 0 });
+
+      var rows = [
+        { height: 28, cells: [{ v: 'REPUBLIC OF THE PHILIPPINES - BARANGAY STA. FE, SAN MARCELINO, ZAMBALES', s: 1 }] },
+        { height: 24, cells: [{ v: 'BARANGAY DEMOGRAPHIC & ELIGIBILITY REPORT (SECTIONS 1.1 - 1.3)', s: 2 }] },
+        { height: 22, cells: [{ v: 'Report File: Barangay-StaFe-Demographics-Report.xlsx  |  Event: ' + evTitle + '  |  Scope: ' + scopeTxt + '  |  Generated: ' + todayTxt, s: 10 }] },
+        { height: 10, cells: [] },
+        { height: 22, cells: [{ v: 'SECTION 1.1: BENEFICIARIES BY AGE BRACKET', s: 3 }] },
+        { height: 24, cells: ['Age Bracket', 'Male', 'Female', 'Unspecified', 'Total', 'Eligible', 'Claimed', 'Share %'].map(function (h) { return { v: h, s: 4 }; }) }
+      ];
+      var merges = [
+        { r1: 0, c1: 0, r2: 0, c2: 7 },
+        { r1: 1, c1: 0, r2: 1, c2: 7 },
+        { r1: 2, c1: 0, r2: 2, c2: 7 },
+        { r1: 4, c1: 0, r2: 4, c2: 7 }
+      ];
+
+      d.ageRows.forEach(function (x) {
+        var sh = d.total ? Math.round(x.total / d.total * 100) + '%' : '0%';
+        rows.push({ height: 20, cells: [{ v: x.label, s: 7 }, { v: x.male, s: 6 }, { v: x.female, s: 6 }, { v: x.unspec, s: 6 }, { v: x.total, s: 6 }, { v: x.eligible, s: 6 }, { v: x.claimed, s: 6 }, { v: sh, s: 6 }] });
+      });
+      rows.push({ height: 22, cells: [{ v: 'Total (Age Bracket)', s: 8 }, { v: sumAge.m, s: 9 }, { v: sumAge.f, s: 9 }, { v: sumAge.u, s: 9 }, { v: sumAge.t, s: 9 }, { v: sumAge.e, s: 9 }, { v: sumAge.c, s: 9 }, { v: d.total ? '100%' : '0%', s: 9 }] });
+      rows.push({ height: 12, cells: [] });
+
+      var sec2Row = rows.length;
+      merges.push({ r1: sec2Row, c1: 0, r2: sec2Row, c2: 6 });
+      rows.push({ height: 22, cells: [{ v: 'SECTION 1.2: BENEFICIARIES BY ELIGIBILITY (4Ps, PWDs, SENIOR CITIZEN, DISASTER)', s: 3 }] });
+      rows.push({ height: 24, cells: ['Eligibility Group', 'Total Registered', 'ID Verified', 'Eligible', 'Claimed', 'Pending', 'Coverage %'].map(function (h) { return { v: h, s: 4 }; }) });
+      d.eligRows.forEach(function (x) {
+        var pend = Math.max(0, x.eligible - x.claimed), cov = (x.eligible ? Math.round(x.claimed / x.eligible * 100) : 0) + '%';
+        rows.push({ height: 20, cells: [{ v: x.label, s: 7 }, { v: x.total, s: 6 }, { v: x.verified, s: 6 }, { v: x.eligible, s: 6 }, { v: x.claimed, s: 6 }, { v: pend, s: 6 }, { v: cov, s: 6 }] });
+      });
+      rows.push({ height: 22, cells: [{ v: 'Total (Eligibility)', s: 8 }, { v: sumEl.t, s: 9 }, { v: sumEl.v, s: 9 }, { v: sumEl.e, s: 9 }, { v: sumEl.c, s: 9 }, { v: Math.max(0, sumEl.e - sumEl.c), s: 9 }, { v: (sumEl.e ? Math.round(sumEl.c / sumEl.e * 100) : 0) + '%', s: 9 }] });
+      rows.push({ height: 12, cells: [] });
+
+      var sec3Row = rows.length;
+      merges.push({ r1: sec3Row, c1: 0, r2: sec3Row, c2: 5 });
+      rows.push({ height: 22, cells: [{ v: 'SECTION 1.3: BENEFICIARIES BY SEX-AT-BIRTH', s: 3 }] });
+      rows.push({ height: 24, cells: ['Sex-at-Birth', 'Total Registered', 'Eligible', 'ID Verified', 'Claimed', 'Share %'].map(function (h) { return { v: h, s: 4 }; }) });
+      d.sexRows.forEach(function (x) {
+        var sh = (d.total ? Math.round(x.total / d.total * 100) : 0) + '%';
+        rows.push({ height: 20, cells: [{ v: x.label, s: 7 }, { v: x.total, s: 6 }, { v: x.eligible, s: 6 }, { v: x.verified, s: 6 }, { v: x.claimed, s: 6 }, { v: sh, s: 6 }] });
+      });
+      rows.push({ height: 22, cells: [{ v: 'Total (Sex-at-Birth)', s: 8 }, { v: sumSex.t, s: 9 }, { v: sumSex.e, s: 9 }, { v: sumSex.v, s: 9 }, { v: sumSex.c, s: 9 }, { v: d.total ? '100%' : '0%', s: 9 }] });
+
+      var rosterSheet = buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d);
+      return [
+        { name: 'Demographics 1.1-1.3', colWidths: [36, 15, 14, 15, 14, 14, 15, 16], rows: rows, merges: merges, orientation: 'landscape' },
+        rosterSheet
+      ];
+    }
+
+    function buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d) {
+      var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'Unassigned Purok' : pkScope);
+      var catLbl = (!catFilter || catFilter === 'all') ? 'All Priority Groups' : (CATLABELS[catFilter] || catFilter);
+      var rows = [
+        { height: 28, cells: [{ v: 'BARANGAY STA. FE - BENEFICIARY ELIGIBILITY ROSTER', s: 1 }] },
+        { height: 22, cells: [{ v: 'Category Filter: ' + catLbl + '  |  Scope: ' + scopeTxt + '  |  Event: ' + evTitle + '  |  Count: ' + d.roster.length, s: 2 }] },
+        { height: 10, cells: [] },
+        { height: 24, cells: ['No.', 'Full Name', 'Purok', 'Date of Birth', 'Age', 'Sex', 'Civil Status', 'Eligibility Group', 'ID Verified', 'Status'].map(function (h) { return { v: h, s: 4 }; }) }
+      ];
+      d.roster.forEach(function (r, idx) {
+        var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+        var st = d.claims[r.id] ? 'Claimed' : (r.revoked ? 'Revoked' : (r.eligible ? 'Eligible' : 'Pending'));
+        rows.push({ height: 20, cells: [
+          { v: idx + 1, s: 6 }, { v: r.name || '', s: 7 }, { v: purokOf(r) || 'Unassigned', s: 5 },
+          { v: r.dateOfBirth || '-', s: 6 }, { v: age !== null ? age : '-', s: 6 }, { v: shortSex(r.sexAtBirth), s: 6 },
+          { v: r.civilStatus || '-', s: 6 }, { v: VSTATUS[r.vulnerabilityStatus] || 'General', s: 5 },
+          { v: r.idVerified ? 'Yes' : 'No', s: 6 }, { v: st, s: 6 }
+        ] });
+      });
+      return {
+        name: 'Eligibility Roster',
+        colWidths: [8, 32, 14, 16, 10, 10, 15, 24, 13, 14],
+        rows: rows,
+        merges: [{ r1: 0, c1: 0, r2: 0, c2: 9 }, { r1: 1, c1: 0, r2: 1, c2: 9 }],
+        orientation: 'landscape'
+      };
+    }
+
+    function buildAnnexNXlsxSheets(meta, rdsRows) {
+      var rows = [
+        { height: 24, cells: [{ v: 'ANNEX N - DEPARTMENT OF SOCIAL WELFARE AND DEVELOPMENT', s: 1 }] },
+        { height: 22, cells: [{ v: 'RELIEF DISTRIBUTION SHEET (RDS) - BARANGAY STA. FE, SAN MARCELINO, ZAMBALES', s: 2 }] },
+        { height: 20, cells: [{ v: 'Region:', s: 10 }, { v: meta.region, s: 5 }, '', { v: 'Evacuation Center:', s: 10 }, { v: meta.evacCenter, s: 5 }, '', '', { v: 'Type of Disaster:', s: 10 }, { v: meta.disaster, s: 5 }] },
+        { height: 20, cells: [{ v: 'Province:', s: 10 }, { v: meta.province, s: 5 }, '', { v: 'City/Municipality:', s: 10 }, { v: meta.city, s: 5 }, '', '', { v: 'Date of Distribution:', s: 10 }, { v: meta.distDate, s: 5 }] },
+        { height: 10, cells: [] },
+        { height: 22, cells: [{ v: 'No.', s: 4 }, { v: 'NAME OF BENEFICIARY', s: 4 }, '', '', '', { v: 'BIRTHDAY', s: 4 }, '', '', { v: 'NO. OF DEPENDENT(s)', s: 4 }, { v: 'ASSISTANCE PROVIDED', s: 4 }, '', { v: 'SIGNATURE / THUMBMARK', s: 4 }] },
+        { height: 22, cells: ['', { v: 'LAST', s: 4 }, { v: 'FIRST', s: 4 }, { v: 'MIDDLE', s: 4 }, { v: 'EXT.', s: 4 }, { v: 'yyyy', s: 4 }, { v: 'mm', s: 4 }, { v: 'Dd', s: 4 }, '', { v: 'Kind / Type', s: 4 }, { v: 'Quantity / Unit', s: 4 }, ''] }
+      ];
+      var merges = [
+        { r1: 0, c1: 0, r2: 0, c2: 11 },
+        { r1: 1, c1: 0, r2: 1, c2: 11 },
+        { r1: 2, c1: 1, r2: 2, c2: 2 }, { r1: 2, c1: 4, r2: 2, c2: 6 }, { r1: 2, c1: 8, r2: 2, c2: 11 },
+        { r1: 3, c1: 1, r2: 3, c2: 2 }, { r1: 3, c1: 4, r2: 3, c2: 6 }, { r1: 3, c1: 8, r2: 3, c2: 11 },
+        { r1: 5, c1: 0, r2: 6, c2: 0 },
+        { r1: 5, c1: 1, r2: 5, c2: 4 },
+        { r1: 5, c1: 5, r2: 5, c2: 7 },
+        { r1: 5, c1: 8, r2: 6, c2: 8 },
+        { r1: 5, c1: 9, r2: 5, c2: 10 },
+        { r1: 5, c1: 11, r2: 6, c2: 11 }
+      ];
+      rdsRows.forEach(function (r, i) {
+        rows.push({ height: 22, cells: [
+          { v: i + 1, s: 6 }, { v: r.lastName, s: 7 }, { v: r.firstName, s: 5 }, { v: r.middleName, s: 5 }, { v: r.suffix, s: 6 },
+          { v: r.yyyy, s: 6 }, { v: r.mm, s: 6 }, { v: r.dd, s: 6 }, { v: r.dependents, s: 6 },
+          { v: r.kindType, s: 5 }, { v: r.qtyUnit, s: 5 }, { v: 'QR Claimed', s: 6 }
+        ] });
+      });
+      rows.push({ height: 12, cells: [] });
+      var sig1 = rows.length, sig2 = rows.length + 1;
+      merges.push({ r1: sig1, c1: 0, r2: sig1, c2: 5 }, { r1: sig1, c1: 6, r2: sig1, c2: 11 });
+      merges.push({ r1: sig2, c1: 0, r2: sig2, c2: 5 }, { r1: sig2, c1: 6, r2: sig2, c2: 11 });
+      rows.push({ height: 22, cells: [{ v: 'Submitted by: ' + meta.submittedBy, s: 10 }, '', '', '', '', '', { v: 'Certified True & Correct: ' + meta.certifiedBy, s: 10 }] });
+      rows.push({ height: 20, cells: [{ v: 'Signature over Printed Name (LSWDO Staff / Brgy. Captain)', s: 5 }, '', '', '', '', '', { v: 'Signature over Printed Name (LSWDO Head / Requesting Party)', s: 5 }] });
+
+      return [{
+        name: 'DSWD Annex N (RDS)',
+        colWidths: [7, 22, 22, 20, 9, 9, 7, 7, 16, 26, 20, 26],
+        rows: rows,
+        merges: merges,
+        orientation: 'landscape'
+      }];
+    }
+
+    function buildHofXlsxSheets(pkScope, hofRows) {
+      var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED PUROK' : pkScope.toUpperCase());
+      var rows = [
+        { height: 26, cells: [{ v: 'BARANGAY STA. FE, SAN MARCELINO, ZAMBALES', s: 1 }] },
+        { height: 24, cells: [{ v: 'HEAD OF THE FAMILIES (' + scopeTxt + ')', s: 2 }] },
+        { height: 10, cells: [] },
+        { height: 22, cells: [{ v: 'NO.', s: 4 }, { v: 'NAME', s: 4 }, '', '', '', { v: 'DATE OF BIRTH', s: 4 }, { v: 'AGE', s: 4 }, { v: 'SEX', s: 4 }, { v: 'CIVIL STATUS', s: 4 }] },
+        { height: 22, cells: ['', { v: 'LAST NAME', s: 4 }, { v: 'FIRST NAME', s: 4 }, { v: 'MIDDLE NAME', s: 4 }, { v: 'EXT', s: 4 }, '', '', '', ''] }
+      ];
+      var merges = [
+        { r1: 0, c1: 0, r2: 0, c2: 8 },
+        { r1: 1, c1: 0, r2: 1, c2: 8 },
+        { r1: 3, c1: 0, r2: 4, c2: 0 },
+        { r1: 3, c1: 1, r2: 3, c2: 4 },
+        { r1: 3, c1: 5, r2: 4, c2: 5 },
+        { r1: 3, c1: 6, r2: 4, c2: 6 },
+        { r1: 3, c1: 7, r2: 4, c2: 7 },
+        { r1: 3, c1: 8, r2: 4, c2: 8 }
+      ];
+      hofRows.forEach(function (r, i) {
+        rows.push({ height: 20, cells: [
+          { v: i + 1, s: 6 }, { v: r.lastName, s: 7 }, { v: r.firstName, s: 5 }, { v: r.middleName, s: 5 }, { v: r.suffix, s: 6 },
+          { v: r.dobDisplay, s: 6 }, { v: r.ageDisplay === '—' ? '-' : Number(r.ageDisplay), s: 6 }, { v: r.sexDisplay, s: 6 }, { v: r.civilStatusDisplay, s: 6 }
+        ] });
+      });
+      return [{
+        name: safeHeadSheetName(scopeTxt),
+        colWidths: [8, 24, 24, 22, 10, 16, 10, 10, 16],
+        rows: rows,
+        merges: merges,
+        orientation: 'landscape'
+      }];
+    }
+    function safeHeadSheetName(scopeTxt) {
+      return ('HOF ' + scopeTxt).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31);
+    }
+
+    function downloadBrgyXlsx(sheets, filename) {
+      if (typeof XlsxExport === 'undefined' || typeof XlsxExport.buildWorkbook !== 'function') {
+        throw new Error('Excel exporter is unavailable.');
+      }
+      var bytes = XlsxExport.buildWorkbook(sheets);
+      dlBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
+      return { name: filename, bytes: bytes };
+    }
+
     if ($('repDemoPrintBtn')) $('repDemoPrintBtn').addEventListener('click', function () {
-      var bodyHtml = '<div class="lgu-doc-head"><div>Barangay Sta. Fe, San Marcelino, Zambales</div><div class="lgu-doc-title">BARANGAY DEMOGRAPHIC &amp; ELIGIBILITY REPORT</div></div>' + ($('repDemoPanel') ? $('repDemoPanel').querySelector('.rep-demo-grid').innerHTML : '');
+      var bannerHtml = $('repDemoBanner') ? $('repDemoBanner').outerHTML : '<div class="lgu-doc-head"><div>Barangay Sta. Fe, San Marcelino, Zambales</div><div class="lgu-doc-title">BARANGAY DEMOGRAPHIC &amp; ELIGIBILITY REPORT</div></div>';
+      var bodyHtml = bannerHtml + ($('repDemoPanel') ? $('repDemoPanel').querySelector('.rep-demo-grid').innerHTML : '');
       printBrgySheet(bodyHtml);
     });
     if ($('repDemoPdfBtn')) $('repDemoPdfBtn').addEventListener('click', function () {
@@ -1672,31 +1854,21 @@
     if ($('repDemoCsvBtn')) $('repDemoCsvBtn').addEventListener('click', function () {
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
+      var evObj = allEvents.find(function (e) { return e.id === evId; });
       loadClaimsForRepEvent(evId, function (m) {
-        var d = computeDemographicsData(pkScope, m, 'all');
-        var rows = [['SECTION 1.1: AGE BRACKET', 'Male', 'Female', 'Unspecified', 'Total', 'Eligible', 'Claimed', 'Share %']].concat(
-          d.ageRows.map(function (x) { return [x.label, x.male, x.female, x.unspec, x.total, x.eligible, x.claimed, (d.total ? Math.round(x.total / d.total * 100) : 0) + '%']; }),
-          [[''], ['SECTION 1.2: ELIGIBILITY', 'Total', 'ID Verified', 'Eligible', 'Claimed', 'Pending', 'Coverage %']],
-          d.eligRows.map(function (x) { return [x.label, x.total, x.verified, x.eligible, x.claimed, Math.max(0, x.eligible - x.claimed), (x.eligible ? Math.round(x.claimed / x.eligible * 100) : 0) + '%']; }),
-          [[''], ['SECTION 1.3: SEX-AT-BIRTH', 'Total', 'Eligible', 'ID Verified', 'Claimed', 'Share %']],
-          d.sexRows.map(function (x) { return [x.label, x.total, x.eligible, x.verified, x.claimed, (d.total ? Math.round(x.total / d.total * 100) : 0) + '%']; })
-        );
-        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'barangay-demographics-report.csv');
+        var d = computeDemographicsData(pkScope, m, catFilter);
+        downloadBrgyXlsx(buildDemographicsXlsxSheets(evObj ? evObj.title : 'All Events', pkScope, catFilter, d), 'Barangay-StaFe-Demographics-Report.xlsx');
       });
     });
     if ($('repEligRosterCsvBtn')) $('repEligRosterCsvBtn').addEventListener('click', function () {
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
       var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
+      var evObj = allEvents.find(function (e) { return e.id === evId; });
       loadClaimsForRepEvent(evId, function (m) {
         var d = computeDemographicsData(pkScope, m, catFilter);
-        var rows = [['No.', 'Full Name', 'Purok', 'Date of Birth', 'Age', 'Sex', 'Civil Status', 'Eligibility Group', 'ID Verified', 'Claim Status']].concat(
-          d.roster.map(function (r, idx) {
-            var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
-            return [idx + 1, r.name, purokOf(r) || 'Unassigned', r.dateOfBirth || '', age !== null ? age : '', r.sexAtBirth || '', r.civilStatus || '', VSTATUS[r.vulnerabilityStatus] || 'General', r.idVerified ? 'Yes' : 'No', m[r.id] ? 'Claimed' : (r.eligible ? 'Eligible' : 'Pending')];
-          })
-        );
-        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'barangay-eligibility-roster.csv');
+        downloadBrgyXlsx([buildEligibilityRosterSheet(evObj ? evObj.title : 'All Events', pkScope, catFilter, d)], 'Barangay-StaFe-Eligibility-Roster.xlsx');
       });
     });
 
@@ -1715,18 +1887,7 @@
       var ev = allEvents.find(function (e) { return e.id === evId; }) || null;
       var meta = getRdsMeta(ev);
       loadClaimsForRepEvent(evId, function (m) {
-        var rdsRows = buildRdsRows(m);
-        var rows = [
-          ['ANNEX N - RELIEF DISTRIBUTION SHEET (RDS)'],
-          ['Region', meta.region, 'Evacuation Center', meta.evacCenter],
-          ['Province', meta.province, 'Type of Disaster', meta.disaster],
-          ['City/Municipality', meta.city, 'Date of Occurrence', meta.occurrence],
-          ['Barangay', meta.barangay, 'Date of Relief Distribution', meta.distDate],
-          ['No.', 'LAST', 'FIRST', 'MIDDLE', 'EXT.', 'yyyy', 'mm', 'Dd', 'NO. OF DEPENDENT(s)', 'Kind/Type', 'Quantity Unit', 'Signature/Remarks']
-        ].concat(rdsRows.map(function (r, i) {
-          return [i + 1, r.lastName, r.firstName, r.middleName, r.suffix, r.yyyy, r.mm, r.dd, r.dependents, r.kindType, r.qtyUnit, 'QR Claimed'];
-        }), [[''], ['Submitted by:', meta.submittedBy], ['Certified True & Correct:', meta.certifiedBy]]);
-        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'dswd-annex-n-rds.csv');
+        downloadBrgyXlsx(buildAnnexNXlsxSheets(meta, buildRdsRows(m)), 'DSWD-Annex-N-RDS.xlsx');
       });
     });
 
@@ -1746,15 +1907,7 @@
       var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
       var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
       loadClaimsForRepEvent(stMode === 'claimed' ? evId : '', function (m) {
-        var hofRows = buildHofRows(pkScope, stMode, m);
-        var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED' : pkScope.toUpperCase());
-        var rows = [
-          ['HEAD OF THE FAMILIES (' + scopeTxt + ')'],
-          ['NO.', 'LAST NAME', 'FIRST NAME', 'MIDDLE NAME', 'EXT', 'DATE OF BIRTH', 'AGE', 'SEX', 'CIVIL STATUS']
-        ].concat(hofRows.map(function (r, i) {
-          return [i + 1, r.lastName, r.firstName, r.middleName, r.suffix, r.dobDisplay, r.ageDisplay, r.sexDisplay, r.civilStatusDisplay];
-        }));
-        dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'head-of-the-families.csv');
+        downloadBrgyXlsx(buildHofXlsxSheets(pkScope, buildHofRows(pkScope, stMode, m)), 'Barangay-StaFe-Head-of-Families.xlsx');
       });
     });
 
@@ -1766,7 +1919,11 @@
       buildDemographicsPdfModel: buildDemographicsPdfModel,
       buildAnnexNPdfModel: buildAnnexNPdfModel,
       buildHofPdfModel: buildHofPdfModel,
-      downloadBrgyPdf: downloadBrgyPdf
+      downloadBrgyPdf: downloadBrgyPdf,
+      buildDemographicsXlsxSheets: buildDemographicsXlsxSheets,
+      buildAnnexNXlsxSheets: buildAnnexNXlsxSheets,
+      buildHofXlsxSheets: buildHofXlsxSheets,
+      downloadBrgyXlsx: downloadBrgyXlsx
     };
 
     function renderReports() { renderSummaryTable(); renderLogTable(); renderEventSummary(); renderOrphans(); renderDemographicReports(); renderRdsReport(); renderHofReport(); }

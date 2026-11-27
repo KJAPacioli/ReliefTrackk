@@ -654,11 +654,17 @@ tr.row-expired td{background:#fff5f4}tr.row-expiring td{background:#fffaf0}
 
 /* Barangay Official Reports (Demographic Breakdowns, Annex N RDS, Head of Families) */
 .rep-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:14px 16px;background:#f8fcf5;border-bottom:1px solid #e1eed6}
-.rep-field{display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1 1 160px}
+.rep-field{display:flex;flex-direction:column;gap:4px;min-width:210px;flex:1 1 220px}
 .rep-field label{font-size:.64rem;font-weight:800;text-transform:uppercase;letter-spacing:.7px;color:var(--text-muted)}
 .rep-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rep-sheet-banner{padding:12px 16px;background:linear-gradient(180deg,#f2faec 0%,#ffffff 100%);border-bottom:1px solid #dfecd5;text-align:center}
+.rep-sheet-org{font-size:.68rem;font-weight:800;letter-spacing:.6px;color:var(--text-muted);text-transform:uppercase}
+.rep-sheet-title{font-size:.94rem;font-weight:900;color:var(--g1);margin-top:2px;letter-spacing:.3px}
+.rep-sheet-meta{font-size:.72rem;color:var(--text-mid);margin-top:4px;font-weight:600}
 .rep-demo-grid{display:grid;grid-template-columns:1fr;gap:14px;padding:14px 16px}
 .rep-subcard{border:1px solid #dfecd5;border-radius:12px;overflow:hidden;background:#fff}
+.rep-subcard table th:first-child,.rep-subcard table td:first-child{min-width:225px;width:30%;white-space:nowrap}
+.rep-subcard table th:not(:first-child):not(:last-child),.rep-subcard table td:not(:first-child):not(:last-child){text-align:center}
 .rep-subhead{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#f4faf0;border-bottom:1px solid #e1eed6;gap:8px;flex-wrap:wrap}
 .rep-subhead h4{margin:0;font-size:.82rem;font-weight:800;color:var(--g1)}
 .rep-mini-bar{display:inline-flex;align-items:center;gap:6px;min-width:90px}

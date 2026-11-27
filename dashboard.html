@@ -923,8 +923,13 @@
         <div class="rep-actions">
           <button type="button" class="tbn mk" id="repDemoPrintBtn">Print Demographics</button>
           <button type="button" class="tbn mk" id="repDemoPdfBtn">Download Demographics PDF</button>
-          <button type="button" class="tbn mk" id="repDemoCsvBtn">Export Demographics CSV</button>
+          <button type="button" class="tbn mk" id="repDemoCsvBtn">Export Demographics Excel (.xlsx)</button>
         </div>
+      </div>
+      <div class="rep-sheet-banner" id="repDemoBanner">
+        <div class="rep-sheet-org">Republic of the Philippines &middot; Barangay Sta. Fe, San Marcelino, Zambales</div>
+        <div class="rep-sheet-title">BARANGAY STA. FE DEMOGRAPHIC &amp; ELIGIBILITY REPORT (SECTIONS 1.1 - 1.3)</div>
+        <div class="rep-sheet-meta" id="repDemoScopeLine">Scope: All Puroks (1-5) | Excel file: Barangay-StaFe-Demographics-Report.xlsx</div>
       </div>
       <div class="rep-demo-grid">
         <div class="rep-subcard">
@@ -945,7 +950,7 @@
                 <option value="disaster">Disaster-Affected Only</option>
                 <option value="none">General / Regular Only</option>
               </select>
-              <button type="button" class="tbn mk" id="repEligRosterCsvBtn" style="padding:5px 10px;">Export Roster CSV</button>
+              <button type="button" class="tbn mk" id="repEligRosterCsvBtn" style="padding:5px 10px;">Export Roster Excel (.xlsx)</button>
             </div>
           </div>
           <div class="tw"><table><thead><tr><th>Eligibility Group</th><th>Total</th><th>ID Verified</th><th>Eligible</th><th>Claimed</th><th>Pending</th><th>Coverage %</th></tr></thead>
@@ -973,7 +978,7 @@
         <div class="rep-actions">
           <button type="button" class="bs" id="repRdsPrintBtn" style="margin:0;width:auto;height:36px;padding:0 16px;font-size:.74rem;">Print Annex N (RDS)</button>
           <button type="button" class="tbn mk" id="repRdsPdfBtn" style="height:36px;padding:0 14px;">Download Annex N PDF</button>
-          <button type="button" class="tbn mk" id="repRdsCsvBtn" style="height:36px;padding:0 14px;">Export Annex N CSV</button>
+          <button type="button" class="tbn mk" id="repRdsCsvBtn" style="height:36px;padding:0 14px;">Export Annex N Excel (.xlsx)</button>
         </div>
       </div>
       <div class="rds-meta-grid">
@@ -1026,7 +1031,7 @@
         <div class="rep-actions">
           <button type="button" class="tbn mk" id="repHofPrintBtn">Print Head of Families</button>
           <button type="button" class="tbn mk" id="repHofPdfBtn">Download Head of Families PDF</button>
-          <button type="button" class="tbn mk" id="repHofCsvBtn">Export Head of Families CSV</button>
+          <button type="button" class="tbn mk" id="repHofCsvBtn">Export Excel (.xlsx)</button>
         </div>
       </div>
       <div class="lgu-sheet-wrap" id="repHofSheetPreview">
@@ -1222,6 +1227,7 @@
 <script src="js/vendor/html5-qrcode.min.js"></script>
 <script src="js/report-stats.js"></script>
 <script src="js/report-pdf.js"></script>
+<script src="js/xlsx-export.js"></script>
 <script src="js/firebase.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/ai-insights.js"></script>
