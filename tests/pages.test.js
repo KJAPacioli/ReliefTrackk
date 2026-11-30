@@ -1317,6 +1317,54 @@ const fillMembers = (p, fsize, seniorIdx) => {
     assert.ok(p.errors.every((e) => /PERMISSION_DENIED/.test(e)));
   });
 
+  await t('dashboard (admin): OpenSMS gateway status check, approveResident auto-dispatch to /api/send-sms, Test SMS UI, and SMS log table', async () => {
+    const smsCalls = [];
+    const seed = baseSeed(resMap([mkRes(2, { contact: '09130001111' })]));
+    const p = await adminPage(seed);
+    const curUser = p.w.firebase.auth().currentUser;
+    curUser.getIdToken = async () => 'tok_admin_live';
+    p.w.fetch = async (url, init) => {
+      smsCalls.push({ url, init });
+      if (String(url).includes('/api/send-sms') && (!init || init.method === 'GET')) {
+        return { ok: true, json: async () => ({ ok: true, configured: true, provider: 'opensms' }) };
+      }
+      if (String(url).includes('/api/send-sms') && init && init.method === 'POST') {
+        return { ok: true, json: async () => ({ ok: true, sent: true, status: 'queued', provider: 'opensms', providerMessageId: 'osms_live_42', providerStatus: 'pending', to: JSON.parse(init.body).to }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+
+    p.d.querySelector('.nl[data-section="pending-verifications"]').click();
+    await wait(250);
+    assert.ok(/Connected \(OpenSMS DITO SIM Gateway\)/.test(p.d.getElementById('smsGatewayBadge').textContent), p.d.getElementById('smsGatewayBadge').textContent);
+
+    p.d.getElementById('smsTestPhone').value = '09175551234';
+    p.d.getElementById('smsTestMsg').value = 'Test DITO SIM message';
+    p.d.getElementById('smsTestBtn').click();
+    await wait(250);
+    const postCall = smsCalls.find((c) => c.init && c.init.method === 'POST');
+    assert.ok(postCall, 'POST /api/send-sms invoked');
+    assert.strictEqual(postCall.init.headers.Authorization, 'Bearer tok_admin_live');
+    assert.strictEqual(JSON.parse(postCall.init.body).to, '+639175551234');
+    assert.ok(/queued via OpenSMS/.test(p.d.getElementById('smsTestStatus').textContent));
+    const logsObj = p.fb.getAt('smsNotifications') || {};
+    const sentRec = Object.values(logsObj).find((x) => x.providerMessageId === 'osms_live_42');
+    assert.ok(sentRec && sentRec.status === 'queued_opensms');
+    assert.ok(p.d.getElementById('smsLogTbody').textContent.includes('Queued (OpenSMS)'));
+
+    await p.w.approveResident(RID(2));
+    await wait(250);
+    assert.ok(Object.values(p.fb.getAt('smsNotifications') || {}).some((x) => x.type === 'APPROVAL' && x.status === 'queued_opensms' && x.recipient === '+639130001111'));
+    await p.w.rejectIdPhoto(RID(2), 'Malabo ang ID');
+    await wait(250);
+    assert.ok(Object.values(p.fb.getAt('smsNotifications') || {}).some((x) => x.type === 'REJECTION' && x.status === 'queued_opensms' && x.recipient === '+639130001111'));
+    const reloaded = await adminPage(p.fb.getData());
+    await wait(150);
+    assert.ok(reloaded.d.getElementById('smsLogTbody').textContent.includes('APPROVAL'));
+    assert.ok(reloaded.d.getElementById('smsLogTbody').textContent.includes('+639130001111'));
+    assert.deepStrictEqual(p.errors, []);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

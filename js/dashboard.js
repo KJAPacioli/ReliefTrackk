@@ -31,7 +31,7 @@
     document.querySelectorAll('[data-sysadmin-only]').forEach(function (el) { if (!isSys) el.hidden = true; });
 
     // ── State ────────────────────────────────────────────────
-    var allResidents = [], allScanLogs = [], allInventory = [], allAnnouncements = [], allEvents = [], allClaims = {};
+    var allResidents = [], allScanLogs = [], allInventory = [], allAnnouncements = [], allEvents = [], allClaims = {}, allSmsLogs = [];
     var sessionScans = [], scanning = false, qrScanner = null, scanBusy = false, lastText = '', lastTextAt = 0;
     var resFilter = 'all', resSearch = '', resPurok = 'all', resSitio = 'all', evtFilter = 'all', currentModalResId = null;
     var activeEventId = sessionStorage.getItem('rtActiveEvent') || '', offClaims = null;
@@ -120,6 +120,7 @@
       if (name === 'ai')          updateAiStats();
       if (name === 'inventory')   renderMovements();
       if (name === 'pending-verifications' || name === 'residents') renderIdVerificationQueue();
+      if (name === 'pending-verifications' && isAdmin) { refreshSmsGatewayStatus(); renderSmsLogs(); }
     }
     document.querySelectorAll('.nl[data-section]').forEach(function (b) { b.addEventListener('click', function () { showSection(b.dataset.section); }); });
     document.querySelectorAll('.mm-link[data-section]').forEach(function (l) { l.addEventListener('click', function () { showSection(l.dataset.section); }); });
@@ -162,6 +163,9 @@
       var dist = distEvents();
       if (!activeEventId || !dist.some(function (x) { return x.id === activeEventId; })) setActiveEvent(pickDefaultEvent()); else renderEventSelectors();
     }, showDbError));
+    if (isAdmin && typeof onSmsNotificationsChange === 'function') {
+      track(onSmsNotificationsChange(function (s) { allSmsLogs = s || []; renderSmsLogs(); }, showDbError));
+    }
 
     // ── Active distribution event & its claims ───────────────
     function distEvents() { return allEvents.filter(function (e) { return e.category === 'distribution'; }).sort(function (a, b) { return String(b.eventDate).localeCompare(String(a.eventDate)); }); }
@@ -458,6 +462,101 @@
           }).join('');
         }
       }
+    }
+
+    function refreshSmsGatewayStatus() {
+      var badge = $('smsGatewayBadge');
+      if (!badge || typeof checkSmsServiceStatus !== 'function') return;
+      checkSmsServiceStatus().then(function (st) {
+        if (st && st.configured) {
+          badge.className = 'ba bok';
+          badge.textContent = 'Connected (OpenSMS DITO SIM Gateway)';
+        } else {
+          badge.className = 'ba bdu';
+          badge.textContent = 'Not Configured (Add OPENSMS_API_KEY in Vercel)';
+        }
+      }).catch(function () {
+        badge.className = 'ba bpd';
+        badge.textContent = 'Offline / Local Mode';
+      });
+    }
+
+    function renderSmsLogs() {
+      var tbody = $('smsLogTbody'), badge = $('smsLogBadge');
+      if (!tbody) return;
+      if (badge) badge.textContent = allSmsLogs.length + ' logged';
+      if (!allSmsLogs.length) {
+        tbody.innerHTML = '<tr class="es"><td colspan="5">No SMS notifications logged yet.</td></tr>';
+        return;
+      }
+      var statusMap = {
+        queued_opensms: { cls: 'bok', label: 'Queued (OpenSMS)' },
+        sending: { cls: 'bpd', label: 'Sending...' },
+        not_configured: { cls: 'bdu', label: 'API Key Not Set' },
+        sent_simulated: { cls: 'bpd', label: 'Logged (Local/Sim)' },
+        failed: { cls: 'ber', label: 'Failed' }
+      };
+      tbody.innerHTML = allSmsLogs.slice(0, 30).map(function (item) {
+        var meta = statusMap[item.status] || { cls: 'bpd', label: item.status || 'unknown' };
+        var errNote = item.error ? '<br/><small style="color:#a93226;">' + esc(item.error) + '</small>' : (item.providerMessageId ? '<br/><small style="color:var(--text-muted);">ID: ' + esc(item.providerMessageId) + '</small>' : '');
+        return '<tr><td>' + fmtDate(item.timestamp) + '</td><td><strong>' + esc(item.recipient || '-') + '</strong>' + (item.residentName ? '<br/><small style="color:var(--text-muted);">' + esc(item.residentName) + '</small>' : '') + '</td><td>' + esc(item.type || 'SMS') + '</td><td style="max-width:300px;font-size:.72rem;">' + esc(item.message || '') + '</td><td><span class="ba ' + meta.cls + '">' + esc(meta.label) + '</span>' + errNote + '</td></tr>';
+      }).join('');
+    }
+
+    if (isAdmin) refreshSmsGatewayStatus();
+    if ($('smsTestBtn')) {
+      $('smsTestBtn').addEventListener('click', function () {
+        var phoneEl = $('smsTestPhone'), msgEl = $('smsTestMsg'), stEl = $('smsTestStatus'), btn = $('smsTestBtn');
+        var rawPhone = phoneEl ? phoneEl.value.trim() : '';
+        var e164 = typeof normalizePHPhoneE164 === 'function' ? normalizePHPhoneE164(rawPhone) : rawPhone;
+        var msg = (msgEl && msgEl.value.trim()) || 'Barangay Sta. Fe ReliefTrack: Test notification from OpenSMS DITO SIM gateway.';
+        if (!e164) {
+          if (stEl) { stEl.style.display = 'block'; stEl.style.color = '#b3261e'; stEl.textContent = 'Enter a valid PH mobile number (09XXXXXXXXX or +639XXXXXXXXX).'; }
+          return;
+        }
+        btn.disabled = true; btn.textContent = 'Sending...';
+        if (stEl) { stEl.style.display = 'block'; stEl.style.color = 'var(--g3)'; stEl.textContent = 'Dispatching SMS via OpenSMS...'; }
+        triggerSmsNotification(e164, 'TEST', { message: msg }).then(function (res) {
+          btn.disabled = false; btn.textContent = 'Send SMS';
+          if (res && res.smsId) {
+            var entry = {
+              id: res.smsId,
+              recipient: res.to || e164,
+              type: 'TEST',
+              message: msg,
+              status: res.status || 'sent_simulated',
+              providerMessageId: res.providerMessageId || '',
+              error: res.error || '',
+              timestamp: Date.now()
+            };
+            allSmsLogs = [entry].concat(allSmsLogs.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 40);
+            renderSmsLogs();
+          }
+          if (!stEl) return;
+          stEl.style.display = 'block';
+          if (res && res.status === 'queued_opensms') {
+            stEl.style.color = '#1e7a38';
+            stEl.textContent = 'SMS queued via OpenSMS (' + (res.providerMessageId || res.to) + '). Your DITO phone will deliver it shortly.';
+            if (msgEl) msgEl.value = '';
+          } else if (res && res.status === 'not_configured') {
+            stEl.style.color = '#9a6a00';
+            stEl.textContent = 'OpenSMS API key not configured in Vercel (OPENSMS_API_KEY). Logged to SMS history.';
+          } else if (res && res.status === 'sent_simulated') {
+            stEl.style.color = '#1a6aaa';
+            stEl.textContent = 'Logged in local/test mode (requires Firebase Auth + live Vercel URL to reach OpenSMS).';
+          } else {
+            stEl.style.color = '#b3261e';
+            stEl.textContent = 'SMS dispatch failed: ' + ((res && res.error) || 'Unknown error');
+          }
+        }).catch(function (err) {
+          btn.disabled = false; btn.textContent = 'Send SMS';
+          if (stEl) {
+            stEl.style.display = 'block';
+            stEl.style.color = '#b3261e';
+            stEl.textContent = 'SMS dispatch failed: ' + ((err && err.message) || 'Unknown error');
+          }
+        });
+      });
     }
 
     function renderResidents() {

@@ -11,71 +11,18 @@
  */
 const stats = require('../js/report-stats');
 const aiCore = require('../functions/ai-core');
-
-const DEFAULT_DB_URL = 'https://relieftrack-16eb8-default-rtdb.asia-southeast1.firebasedatabase.app';
-const DEFAULT_FB_API_KEY = 'AIzaSyA_d_ll0YfGLTyscuMiHnr7Gql-dScFfYo';
-
-function readJsonBody(req) {
-  if (req && req.body && typeof req.body === 'object') return Promise.resolve(req.body);
-  if (req && typeof req.body === 'string') {
-    try { return Promise.resolve(JSON.parse(req.body)); } catch (e) { return Promise.resolve(null); }
-  }
-  return new Promise(function (resolve) {
-    var chunks = [], size = 0;
-    req.on('data', function (c) {
-      size += c.length;
-      if (size <= 32768) chunks.push(c);
-    });
-    req.on('end', function () {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (e) { resolve(null); }
-    });
-    req.on('error', function () { resolve(null); });
-  });
-}
+const { readJsonBody, createRateLimiter, createAuthHelpers } = require('./_auth');
 
 function createAiReportHandler(deps) {
   deps = deps || {};
   var doFetch = deps.fetch || globalThis.fetch;
   var getKey = deps.getApiKey || function () { return process.env.GEMINI_API_KEY || ''; };
-  var dbUrl = String(deps.databaseUrl || process.env.FIREBASE_DATABASE_URL || DEFAULT_DB_URL).replace(/\/+$/, '');
-  var fbApiKey = String(deps.firebaseApiKey || process.env.FIREBASE_WEB_API_KEY || DEFAULT_FB_API_KEY).trim();
   var now = deps.now || function () { return Date.now(); };
   var hourlyLimit = deps.hourlyLimit || 10;
   var dailyCap = deps.dailyCap || 200;
   var timeoutMs = deps.timeoutMs || 45000;
-  var rateBuckets = {};
-
-  function consumeLimit(key, max, windowMs) {
-    var t = now(), cur = rateBuckets[key];
-    if (!cur || t - cur.start >= windowMs) {
-      rateBuckets[key] = { start: t, count: 1 };
-      return true;
-    }
-    if (cur.count >= max) return false;
-    cur.count += 1;
-    return true;
-  }
-
-  async function rtdbGet(path, idToken) {
-    var url = dbUrl + '/' + path.replace(/^\/+/, '') + '.json?auth=' + encodeURIComponent(idToken);
-    var r = await doFetch(url, { method: 'GET' });
-    if (!r.ok) return null;
-    return r.json().catch(function () { return null; });
-  }
-
-  var verifyToken = deps.verifyToken || async function (idToken) {
-    if (!idToken || !fbApiKey) return null;
-    var url = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(fbApiKey);
-    var r = await doFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ idToken: idToken })
-    });
-    if (!r.ok) return null;
-    var j = await r.json().catch(function () { return null; });
-    var uid = j && Array.isArray(j.users) && j.users[0] && j.users[0].localId;
-    return uid || null;
-  };
+  var consumeLimit = createRateLimiter(now);
+  var authH = createAuthHelpers(deps);
 
   return async function handler(req, res) {
     if (req.method === 'GET') {
@@ -85,18 +32,15 @@ function createAiReportHandler(deps) {
       return res.status(405).json({ ok: false, code: 'method-not-allowed', error: 'Method not allowed.' });
     }
 
-    var authHdr = String((req.headers && (req.headers.authorization || req.headers.Authorization)) || '');
-    var m = /^Bearer\s+(.+)$/i.exec(authHdr.trim());
-    var idToken = m ? m[1].trim() : '';
-    var uid = idToken ? await verifyToken(idToken) : null;
-    if (!uid) {
-      return res.status(401).json({ ok: false, code: 'unauthenticated', error: 'Sign in as Barangay Admin or Sysadmin to use AI Insights.' });
+    var authRes = await authH.requireAdminStaff(
+      req,
+      'Sign in as Barangay Admin or Sysadmin to use AI Insights.',
+      'Only barangay administrators can generate AI reports.'
+    );
+    if (authRes.errorStatus) {
+      return res.status(authRes.errorStatus).json({ ok: false, code: authRes.code, error: authRes.error });
     }
-
-    var staff = await (deps.getStaff ? deps.getStaff(uid, idToken) : rtdbGet('staff/' + uid, idToken));
-    if (!staff || (staff.role !== 'admin' && staff.role !== 'sysadmin')) {
-      return res.status(403).json({ ok: false, code: 'permission-denied', error: 'Only barangay administrators can generate AI reports.' });
-    }
+    var uid = authRes.uid, idToken = authRes.idToken;
 
     var body = await readJsonBody(req);
     var type = body && body.reportType;
@@ -111,7 +55,7 @@ function createAiReportHandler(deps) {
     var data = deps.loadData
       ? await deps.loadData(idToken)
       : await Promise.all(['residents', 'inventory', 'events', 'claims', 'scanLogs', 'stockMovements'].map(function (p) {
-          return rtdbGet(p, idToken);
+          return authH.rtdbGet(p, idToken);
         })).then(function (a) {
           return { residents: a[0], inventory: a[1], events: a[2], claims: a[3] || {}, scanLogs: a[4], movements: a[5] };
         });

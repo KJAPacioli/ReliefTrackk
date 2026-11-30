@@ -274,5 +274,78 @@ function makeEnv(o) {
     assert.ok(!fetchCalls[0].init.body.includes('GEMINI_SECRET_KEY_123456'));
     assert.ok(!JSON.stringify(aRes.body).includes('GEMINI_SECRET_KEY_123456'));
   });
+  await t('api/send-sms: OpenSMS GET health, auth/role/validation guards, +63 E.164 normalization, Bearer header dispatch, key-missing fallback, and key redaction', async () => {
+    const smsMod = require('../api/send-sms');
+    assert.strictEqual(smsMod.normalizePHPhoneE164('0917 123 4567'), '+639171234567');
+    assert.strictEqual(smsMod.normalizePHPhoneE164('9171234567'), '+639171234567');
+    assert.strictEqual(smsMod.normalizePHPhoneE164('639171234567'), '+639171234567');
+    assert.strictEqual(smsMod.normalizePHPhoneE164('+639171234567'), '+639171234567');
+    assert.strictEqual(smsMod.normalizePHPhoneE164('12345'), '');
+
+    const seed = SEED();
+    const smsCalls = [];
+    let failMode = false;
+    let curKey = 'opensms_secret_token_999';
+    const handler = smsMod.createSmsHandler({
+      getApiKey: () => curKey,
+      now: () => NOW,
+      hourlyLimit: 3,
+      verifyToken: async (tok) => (tok === 'tok_admin' ? 'uid_admin' : tok === 'tok_staff' ? 'uid_staff' : null),
+      getStaff: async (uid) => seed.staff[uid] || null,
+      fetch: async (url, init) => {
+        smsCalls.push({ url, init });
+        if (failMode) return { ok: false, status: 502, json: async () => ({ error: 'Bad key ' + curKey }) };
+        return { ok: true, status: 202, json: async () => ({ id: 'msg_opensms_1', status: 'pending' }) };
+      }
+    });
+    const mkRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+
+    const g1 = mkRes();
+    await handler({ method: 'GET', headers: {} }, g1);
+    assert.strictEqual(g1.code, 200);
+    assert.strictEqual(g1.body.configured, true);
+    assert.strictEqual(g1.body.provider, 'opensms');
+
+    const unauth = mkRes();
+    await handler({ method: 'POST', headers: {}, body: { to: '09171234567', message: 'Hi' } }, unauth);
+    assert.strictEqual(unauth.code, 401);
+
+    const staffRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_staff' }, body: { to: '09171234567', message: 'Hi' } }, staffRes);
+    assert.strictEqual(staffRes.code, 403);
+
+    const badNum = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '08123', message: 'Hi' } }, badNum);
+    assert.strictEqual(badNum.code, 400);
+
+    const okRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '0917 123 4567', message: 'Hello\nDITO' } }, okRes);
+    assert.strictEqual(okRes.code, 200);
+    assert.strictEqual(okRes.body.sent, true);
+    assert.strictEqual(okRes.body.providerMessageId, 'msg_opensms_1');
+    assert.strictEqual(smsCalls[0].url, 'https://opensms.dev/api/v1/messages');
+    assert.strictEqual(smsCalls[0].init.headers.Authorization, 'Bearer opensms_secret_token_999');
+    assert.deepStrictEqual(JSON.parse(smsCalls[0].init.body), { to: '+639171234567', message: 'Hello DITO' });
+
+    failMode = true;
+    const errRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '+639171234567', message: 'Test' } }, errRes);
+    assert.strictEqual(errRes.code, 502);
+    assert.strictEqual(errRes.body.sent, false);
+    assert.ok(!JSON.stringify(errRes.body).includes('opensms_secret_token_999'));
+
+    failMode = false;
+    curKey = '';
+    const noKeyRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '09171234567', message: 'Test' } }, noKeyRes);
+    assert.strictEqual(noKeyRes.code, 200);
+    assert.strictEqual(noKeyRes.body.sent, false);
+    assert.strictEqual(noKeyRes.body.status, 'not_configured');
+
+    const rateRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '09171234567', message: 'Over limit' } }, rateRes);
+    assert.strictEqual(rateRes.code, 429);
+    assert.strictEqual(rateRes.body.code, 'resource-exhausted');
+  });
   console.log('\n' + passed + ' passed, ' + failed + ' failed'); process.exit(failed ? 1 : 0);
 })();

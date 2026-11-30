@@ -555,6 +555,44 @@
         </table>
       </div>
     </div>
+
+    <div class="pn" style="margin-top:16px;border:1.5px solid #cfe4be;">
+      <div class="ph" style="background:#f6fbf1;flex-wrap:wrap;gap:8px;">
+        <div>
+          <span class="ptit" style="color:var(--g2);">SMS Notifications (OpenSMS Android Gateway)</span>
+          <span id="smsGatewayBadge" class="ba bpd" style="margin-left:8px;">Checking gateway...</span>
+        </div>
+        <span class="pb" id="smsLogBadge">0 logged</span>
+      </div>
+      <div style="padding:14px 18px;border-bottom:1.5px solid #edf5e0;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+        <div style="flex:1;min-width:170px;">
+          <label class="fl2" for="smsTestPhone">Test / Direct SMS Recipient (PH Mobile)</label>
+          <input class="dash-input" id="smsTestPhone" placeholder="09XXXXXXXXX or +639XXXXXXXXX" maxlength="16"/>
+        </div>
+        <div style="flex:2;min-width:220px;">
+          <label class="fl2" for="smsTestMsg">Message</label>
+          <input class="dash-input" id="smsTestMsg" placeholder="Barangay Sta. Fe ReliefTrack test notification" maxlength="480"/>
+        </div>
+        <button type="button" class="tbn mk" id="smsTestBtn" style="height:38px;padding:0 16px;">Send SMS</button>
+        <div id="smsTestStatus" style="width:100%;font-size:.76rem;font-weight:700;color:var(--text-muted);display:none;"></div>
+      </div>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Recipient</th>
+              <th>Type</th>
+              <th>Message</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="smsLogTbody">
+            <tr class="es"><td colspan="5">No SMS notifications logged yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- ══ RESIDENTS (with ID verification column & online submission queue) ══ -->

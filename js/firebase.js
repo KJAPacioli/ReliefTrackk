@@ -60,6 +60,15 @@ function normName(n) { return String(n || '').toLowerCase().replace(/\s+/g, ' ')
 function normNameLoose(n) { return String(n || '').toLowerCase().replace(/[^a-z0-9\u00f1\s]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' '); }
 /** 09XXXXXXXXX form of a Philippine mobile number ('+639…' and spaces/hyphens accepted). */
 function normPhone(p) { var s = String(p || '').replace(/[\s-]/g, ''); return /^\+639\d{9}$/.test(s) ? '0' + s.slice(3) : s; }
+/** +639XXXXXXXXX (E.164) form of a Philippine mobile number for OpenSMS dispatch. */
+function normalizePHPhoneE164(p) {
+  var s = String(p == null ? '' : p).replace(/[\s\-().]/g, '');
+  if (/^\+639\d{9}$/.test(s)) return s;
+  if (/^639\d{9}$/.test(s)) return '+' + s;
+  if (/^09\d{9}$/.test(s)) return '+63' + s.slice(1);
+  if (/^9\d{9}$/.test(s)) return '+63' + s;
+  return '';
+}
 function sha256Hex(str) {
   return crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)).then(function (buf) {
     return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
@@ -1037,29 +1046,128 @@ function submitResidentIdPhoto(token, photoDataUrl, idType, selfieDataUrl, resid
   });
 }
 
+function isSmsGatewayConfigured() {
+  return !!(typeof window !== 'undefined' && window.__rtSmsService && window.__rtSmsService.configured);
+}
+function checkSmsServiceStatus() {
+  var fallback = { configured: false, provider: 'none' };
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '')) {
+    return Promise.resolve(fallback);
+  }
+  return fetch('/api/send-sms', { method: 'GET' }).then(function (r) {
+    if (!r.ok) { window.__rtSmsService = fallback; return fallback; }
+    return r.json().then(function (j) {
+      var st = { configured: !!(j && j.configured), provider: (j && j.provider) || 'opensms' };
+      window.__rtSmsService = st;
+      return st;
+    });
+  }).catch(function () { window.__rtSmsService = fallback; return fallback; });
+}
+function onSmsNotificationsChange(cb, errCb) {
+  var baseRef = db.ref('smsNotifications');
+  var q = (typeof baseRef.limitToLast === 'function') ? baseRef.limitToLast(40) : baseRef;
+  if (!q || typeof q.on !== 'function') q = baseRef;
+  return listen(q, function (s) {
+    return snapToList(s).sort(function (a, b) {
+      var ta = new Date((a && a.timestamp) || 0).getTime() || 0;
+      var tb = new Date((b && b.timestamp) || 0).getTime() || 0;
+      return tb - ta;
+    });
+  }, cb, errCb);
+}
+function formatSmsBody(type, details) {
+  var name = (details && details.name) ? clean(details.name, 80) : 'Residente';
+  if (type === 'APPROVAL') {
+    return 'Barangay Sta. Fe ReliefTrack: Magandang araw ' + name + '! Ang inyong rehistro ay APRUBADO na ng Barangay Admin. Handa na ang inyong Official QR Pass para sa ayuda.';
+  }
+  if (type === 'REJECTION') {
+    var reason = (details && details.reason) ? clean(details.reason, 180) : 'Kailangan ng malinaw na dokumento';
+    return 'Barangay Sta. Fe ReliefTrack: Paalala para kay ' + name + '. Hindi na-aprubahan ang inyong ID dahil sa: ' + reason + '. Mangyaring magsumite muli sa Find My QR o magsadya sa Barangay Hall.';
+  }
+  return clean((details && details.message) || 'Barangay Sta. Fe ReliefTrack Notification', 480);
+}
 function triggerSmsNotification(phone, type, details) {
   var smsId = genId('sms');
-  var msg = '';
-  if (type === 'APPROVAL') {
-    msg = 'Barangay Sta. Fe ReliefTrack: Magandang araw ' + (details && details.name ? details.name : 'Residente') + '! Ang inyong rehistro ay APRUBADO na ng Barangay Admin. Handa na ang inyong Official QR Pass para sa ayuda.';
-  } else if (type === 'REJECTION') {
-    msg = 'Barangay Sta. Fe ReliefTrack: Paalala para kay ' + (details && details.name ? details.name : 'Residente') + '. Hindi na-aprubahan ang inyong ID dahil sa: ' + (details && details.reason ? details.reason : 'Kailangan ng malinaw na dokumento') + '. Mangyaring magsumite muli o magsadya sa Barangay Hall.';
-  } else {
-    msg = (details && details.message) || 'Barangay Sta. Fe ReliefTrack Notification';
-  }
+  var e164 = normalizePHPhoneE164(phone);
+  var recipient = e164 || clean(phone, 30);
+  var msg = formatSmsBody(type, details);
+  var canRemoteSend = !!(
+    e164 &&
+    typeof fetch === 'function' &&
+    typeof window !== 'undefined' &&
+    window.location &&
+    /^https?:/.test(window.location.protocol || '') &&
+    auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function'
+  );
   var record = {
     id: smsId,
-    recipient: phone || '',
-    type: type,
+    recipient: recipient,
+    type: clean(type || 'CUSTOM', 30),
     message: msg,
-    status: 'sent_simulated',
+    provider: canRemoteSend ? 'opensms' : 'simulated',
+    status: canRemoteSend ? 'sending' : 'sent_simulated',
     timestamp: SERVER_TS
   };
+  if (details && details.residentId) record.residentId = clean(details.residentId, 60);
+  if (details && details.name) record.residentName = clean(details.name, 120);
+
+  var writeInit;
   try {
-    return db.ref('smsNotifications/' + smsId).set(record).catch(function () {});
+    writeInit = db.ref('smsNotifications/' + smsId).set(record).catch(function () {});
   } catch (e) {
-    return Promise.resolve();
+    writeInit = Promise.resolve();
   }
+
+  if (!canRemoteSend) {
+    return writeInit.then(function () {
+      return { smsId: smsId, status: record.status, provider: record.provider, to: recipient };
+    });
+  }
+
+  return writeInit.then(function () {
+    return auth.currentUser.getIdToken();
+  }).then(function (idToken) {
+    if (!idToken) throw fail('unauthenticated', 'Sign in with Firebase Auth as admin to send SMS.');
+    return fetch('/api/send-sms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
+      body: JSON.stringify({
+        to: e164,
+        message: msg,
+        type: record.type,
+        residentId: record.residentId || '',
+        residentName: record.residentName || ''
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, httpStatus: r.status, data: data || {} };
+      });
+    });
+  }).then(function (resp) {
+    var d = resp.data || {};
+    var nextStatus = d.sent ? 'queued_opensms' : (d.status === 'not_configured' ? 'not_configured' : 'failed');
+    var patch = { status: nextStatus, provider: 'opensms', updatedAt: SERVER_TS };
+    if (d.providerMessageId) patch.providerMessageId = clean(d.providerMessageId, 100);
+    if (d.providerStatus) patch.providerStatus = clean(d.providerStatus, 40);
+    if (!d.sent && d.error) patch.error = clean(d.error, 200);
+    if (nextStatus === 'queued_opensms') window.__rtSmsService = { configured: true, provider: 'opensms' };
+    try {
+      return db.ref('smsNotifications/' + smsId).update(patch).catch(function () {}).then(function () {
+        return { smsId: smsId, status: nextStatus, provider: 'opensms', providerMessageId: patch.providerMessageId || '', providerStatus: patch.providerStatus || '', error: patch.error || '', to: recipient };
+      });
+    } catch (e) {
+      return { smsId: smsId, status: nextStatus, error: patch.error || '', to: recipient };
+    }
+  }).catch(function (err) {
+    var errMsg = clean((err && err.message) || 'SMS dispatch failed.', 200);
+    try {
+      return db.ref('smsNotifications/' + smsId).update({ status: 'failed', provider: 'opensms', error: errMsg, updatedAt: SERVER_TS }).catch(function () {}).then(function () {
+        return { smsId: smsId, status: 'failed', provider: 'opensms', error: errMsg, to: recipient };
+      });
+    } catch (e) {
+      return { smsId: smsId, status: 'failed', provider: 'opensms', error: errMsg, to: recipient };
+    }
+  });
 }
 
 function approveResident(id) {
@@ -1080,7 +1188,7 @@ function approveResident(id) {
     });
     auditOps(up, 'APPROVE', 'resident', id, r.name);
     return db.ref().update(up).then(function () {
-      triggerSmsNotification(r.contact, 'APPROVAL', { name: r.name, purok: r.purok });
+      triggerSmsNotification(r.contact, 'APPROVAL', { name: r.name, purok: r.purok, residentId: id });
       return { approved: true };
     });
   });
@@ -1124,7 +1232,7 @@ function rejectIdPhoto(id, reason) {
     });
     auditOps(up, 'REJECT_ID_PHOTO', 'resident', id, r.name + ': ' + reason);
     return db.ref().update(up).then(function () {
-      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean });
+      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean, residentId: id });
       return { rejected: true };
     });
   });
@@ -1143,7 +1251,7 @@ function rejectResident(id, reason) {
     });
     auditOps(up, 'REJECT_RESIDENT', 'resident', id, r.name + ': ' + reasonClean);
     return db.ref().update(up).then(function () {
-      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean });
+      triggerSmsNotification(r.contact, 'REJECTION', { name: r.name, reason: reasonClean, residentId: id });
       return { rejected: true };
     });
   });
