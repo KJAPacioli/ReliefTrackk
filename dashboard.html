@@ -268,10 +268,10 @@
             </label>
           </div>
       </div>
-      <div>
-        <label class="fl2">Target Purok</label>
-        <input type="hidden" id="evtEditTargetPurok" value="all"/>
-        <div id="evtEditTargetPuroksWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
+        <div>
+          <label class="fl2">Target Purok</label>
+          <input type="hidden" id="evtEditTargetPurok" value="all"/>
+          <div id="evtEditTargetPuroksWrap" class="dash-input" style="height:auto;max-height:130px;overflow-y:auto;padding:8px 10px;background:#fff;">
             <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;cursor:pointer;font-weight:700;margin-bottom:4px;color:var(--g3);">
               <input type="checkbox" name="evtEditTargetPurokCheck" value="all" checked/> [All] All Puroks (1–5)
             </label>
@@ -291,6 +291,11 @@
               <input type="checkbox" name="evtEditTargetPurokCheck" value="Purok 5" checked/> Purok 5
             </label>
           </div>
+      </div>
+      <div style="grid-column:span 2;">
+        <label class="fl2">Target Sitio (Filtered by Selected Puroks)</label>
+        <input type="hidden" id="evtEditTargetSitio" value="all"/>
+        <div id="evtEditTargetSitiosWrap" class="dash-input" style="height:auto;max-height:110px;overflow-y:auto;padding:8px 10px;background:#fff;display:flex;flex-wrap:wrap;gap:6px 14px;"></div>
       </div>
     </div>
     <div class="modal-actions"><button class="modal-btn-close" id="evtEditCancel">Cancel</button><button class="bs" id="evtEditSave" style="margin:0;flex:1;">Save Changes</button></div>
@@ -313,13 +318,16 @@
   </div>
 </div>
 
-<!-- ── Change purok modal ── -->
+<!-- ── Change purok and sitio modal ── -->
 <div class="modal-overlay" id="purokModal">
   <div class="modal-box" style="max-width:420px;">
-    <div class="modal-title">Change Purok</div>
+    <div class="modal-title">Update Purok &amp; Sitio</div>
     <div class="modal-sub" id="purokModalSub">—</div>
-    <label class="fl2" for="purokSelect">Purok</label>
+    <label class="fl2" for="purokSelect">Select Purok</label>
     <select class="dash-input" id="purokSelect"></select>
+    <label class="fl2" for="sitioSelect" style="margin-top:8px;">Select Sitio</label>
+    <select class="dash-input" id="sitioSelect" required><option value="">-- Pumili ng Sitio --</option></select>
+    <div style="font-size:.66rem;color:var(--text-muted);margin-top:6px;">Only Sitios belonging to the selected Purok are allowed.</div>
     <div class="modal-actions"><button class="modal-btn-close" id="purokCancel">Cancel</button><button class="bs" id="purokSave" style="margin:0;flex:1;">Save</button></div>
   </div>
 </div>
@@ -439,7 +447,7 @@
     </div>
 
     <div class="pn" id="purokPanel" style="margin-bottom:16px;">
-      <div class="ph"><span class="ptit">Resident Population by Purok</span><span class="pb" id="purokTotalBadge">0 residents</span></div>
+      <div class="ph"><span class="ptit">Resident Population by Purok &amp; Sitio</span><span class="pb" id="purokTotalBadge">0 residents</span></div>
       <div id="purokNotice" class="note-warn" hidden></div>
       <div class="tw">
         <table>
@@ -448,7 +456,8 @@
           <tfoot><tr class="purok-total"><td>Total registered</td><td id="purokTotal">0</td><td id="purokMembers">0</td><td></td></tr></tfoot>
         </table>
       </div>
-      <div style="padding:8px 16px 12px;font-size:.68rem;color:var(--text-muted);font-weight:600;">Counts come straight from the resident records and update automatically. Each registered resident record is one household; members = declared family size.</div>
+      <div id="sitioSummaryWrap" style="padding:10px 16px;border-top:1px solid #edf5e0;font-size:.72rem;background:#fbfef9;"></div>
+      <div style="padding:8px 16px 12px;font-size:.68rem;color:var(--text-muted);font-weight:600;">Counts come straight from the resident records and update automatically. Note: Sitio names Sitio Oit (Purok 1) and Sitio Ilong (Purok 2-4) use the current project mapping pending official Barangay confirmation.</div>
     </div>
 
     <div class="prc">
@@ -542,7 +551,7 @@
           <thead>
             <tr>
               <th>#</th>
-              <th>Name / Purok</th>
+              <th>Name / Purok &amp; Sitio</th>
               <th>Category</th>
               <th>ID Type</th>
               <th>Photo Preview</th>
@@ -574,9 +583,14 @@
 
     <div class="pn">
       <div class="ph"><span class="ptit">Household List</span><span class="pb" id="resBadge">0 total</span></div>
-      <div class="sbr">
-        <div class="sw"><span class="si">🔍</span><input type="text" class="sf" id="resSearch" placeholder="Search by name, address, purok, contact..."/></div>
-        <select class="dash-input" id="resPurokFilter" aria-label="Filter by purok" style="width:auto;min-width:150px;height:40px;"><option value="all">All Puroks</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select>
+      <div class="sbr" style="flex-wrap:wrap;gap:8px;align-items:center;">
+        <div class="sw"><span class="si" aria-hidden="true"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span><input type="text" class="sf" id="resSearch" placeholder="Search by name, address, purok, sitio, contact..."/></div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <label for="resPurokFilter" style="font-size:.7rem;font-weight:800;color:var(--g2);">Select Purok</label>
+          <select class="dash-input" id="resPurokFilter" aria-label="Select Purok" style="width:auto;min-width:140px;height:40px;"><option value="all">All Puroks</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select>
+          <label for="resSitioFilter" style="font-size:.7rem;font-weight:800;color:var(--g2);">Select Sitio</label>
+          <select class="dash-input" id="resSitioFilter" aria-label="Select Sitio" style="width:auto;min-width:145px;height:40px;"><option value="all">All Sitios</option></select>
+        </div>
       </div>
       <div style="padding:8px 20px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1.5px solid #edf5e0;">
         <button class="tbn mk" id="filterAll" style="background:var(--g4);color:#fff;">All</button>
@@ -723,7 +737,7 @@
     <div class="pn" style="margin-bottom:14px;">
       <div class="ph"><span class="ptit">Post New Event / Activity</span></div>
       <div style="padding:16px 20px;display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div style="grid-column:span 2;"><label class="fl2">Event Title</label><input class="dash-input" type="text" id="evtTitle" placeholder="e.g. Relief Distribution Day — Purok 3"/></div>
+        <div style="grid-column:span 2;"><label class="fl2">Event Title</label><input class="dash-input" type="text" id="evtTitle" placeholder="e.g. Relief Distribution Day — Purok 5, Sitio Kamanggaan"/></div>
         <div><label class="fl2">Category</label>
           <select class="dash-input" id="evtCat">
             <option value="distribution">[Distribution] Relief Distribution</option>
@@ -732,7 +746,7 @@
             <option value="other">[Other] Other Activity</option>
           </select>
         </div>
-        <div><label class="fl2">Location</label><input class="dash-input" type="text" id="evtLocation" placeholder="e.g. Barangay Hall, Purok 3"/></div>
+        <div><label class="fl2">Location</label><input class="dash-input" type="text" id="evtLocation" placeholder="e.g. Barangay Hall, Purok 3, Sitio Ilong"/></div>
         <div>
           <label class="fl2">Target Beneficiary Groups (Select 1 or more)</label>
           <input type="hidden" id="evtTargetGroup" value="all"/>
@@ -780,6 +794,11 @@
               <input type="checkbox" name="evtTargetPurokCheck" value="Purok 5" checked/> Purok 5
             </label>
           </div>
+        </div>
+        <div style="grid-column:span 2;">
+          <label class="fl2">Target Sitio (Filtered by Selected Target Purok)</label>
+          <input type="hidden" id="evtTargetSitio" value="all"/>
+          <div id="evtTargetSitiosWrap" class="dash-input" style="height:auto;max-height:110px;overflow-y:auto;padding:8px 10px;background:#fff;display:flex;flex-wrap:wrap;gap:6px 14px;"></div>
         </div>
         <div>
           <label class="fl2">Date</label>
@@ -919,7 +938,8 @@
       <div class="ph"><span class="ptit">Barangay Sta. Fe Demographic &amp; Eligibility Reports</span><span class="pb" id="repDemoTotalBadge">0 households</span></div>
       <div class="rep-toolbar">
         <div class="rep-field"><label for="repDemoEventSel">Distribution Event (Claimed Count)</label><select class="dash-input" id="repDemoEventSel"><option value="">Selected dashboard event</option></select></div>
-        <div class="rep-field" style="max-width:180px;"><label for="repDemoPurokSel">Purok Filter</label><select class="dash-input" id="repDemoPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select></div>
+        <div class="rep-field" style="max-width:170px;"><label for="repDemoPurokSel">Select Purok</label><select class="dash-input" id="repDemoPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">No valid purok</option></select></div>
+        <div class="rep-field" style="max-width:175px;"><label for="repDemoSitioSel">Select Sitio</label><select class="dash-input" id="repDemoSitioSel"><option value="all">All Sitios</option></select></div>
         <div class="rep-actions">
           <button type="button" class="tbn mk" id="repDemoPrintBtn">Print Demographics</button>
           <button type="button" class="tbn mk" id="repDemoPdfBtn">Download Demographics PDF</button>
@@ -956,8 +976,8 @@
           <div class="tw"><table><thead><tr><th>Eligibility Group</th><th>Total</th><th>ID Verified</th><th>Eligible</th><th>Claimed</th><th>Pending</th><th>Coverage %</th></tr></thead>
             <tbody id="repEligTbody"><tr class="es"><td colspan="7">Loading...</td></tr></tbody>
           </table></div>
-          <div class="tw" style="border-top:1px solid #e1eed6;max-height:220px;overflow-y:auto;"><table><thead><tr><th>#</th><th>Full Name</th><th>Purok</th><th>Age</th><th>Sex</th><th>Category</th><th>ID Verified</th><th>Status</th></tr></thead>
-            <tbody id="repEligRosterTbody"><tr class="es"><td colspan="8">No matching households.</td></tr></tbody>
+          <div class="tw" style="border-top:1px solid #e1eed6;max-height:220px;overflow-y:auto;"><table><thead><tr><th>#</th><th>Full Name</th><th>Purok</th><th>Sitio</th><th>Age</th><th>Sex</th><th>Category</th><th>ID Verified</th><th>Status</th></tr></thead>
+            <tbody id="repEligRosterTbody"><tr class="es"><td colspan="9">No matching households.</td></tr></tbody>
           </table></div>
         </div>
 
@@ -1026,7 +1046,8 @@
     <div class="pn" id="repHofPanel" style="margin-bottom:14px;">
       <div class="ph"><span class="ptit">Head of the Families Registry Sheet (Barangay Format)</span><span class="pb" id="repHofCountBadge">0 heads</span></div>
       <div class="rep-toolbar">
-        <div class="rep-field" style="max-width:200px;"><label for="repHofPurokSel">Purok / Sheet Scope</label><select class="dash-input" id="repHofPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">Unassigned</option></select></div>
+        <div class="rep-field" style="max-width:190px;"><label for="repHofPurokSel">Select Purok</label><select class="dash-input" id="repHofPurokSel"><option value="all">All Puroks (1-5)</option><option value="Purok 1">Purok 1</option><option value="Purok 2">Purok 2</option><option value="Purok 3">Purok 3</option><option value="Purok 4">Purok 4</option><option value="Purok 5">Purok 5</option><option value="none">Unassigned</option></select></div>
+        <div class="rep-field" style="max-width:190px;"><label for="repHofSitioSel">Select Sitio</label><select class="dash-input" id="repHofSitioSel"><option value="all">All Sitios</option></select></div>
         <div class="rep-field" style="max-width:220px;"><label for="repHofStatusSel">Include Households</label><select class="dash-input" id="repHofStatusSel"><option value="all">All Registered Households</option><option value="eligible">Eligible / Approved Only</option><option value="claimed">Claimed (Selected Event)</option></select></div>
         <div class="rep-actions">
           <button type="button" class="tbn mk" id="repHofPrintBtn">Print Head of Families</button>

@@ -15,6 +15,14 @@
   'use strict';
 
   var PUROKS = ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'];
+  // 'Sitio Oit' (Purok 1) and 'Sitio Ilong' (Purok 2-4) use current project mapping and require Barangay confirmation.
+  var SITIOS_BY_PUROK = {
+    'Purok 1': ['Sitio Oit'],
+    'Purok 2': ['Sitio Ilong'],
+    'Purok 3': ['Sitio Ilong'],
+    'Purok 4': ['Sitio Ilong'],
+    'Purok 5': ['Sitio Kamanggaan', 'Sitio Baliwet', 'Sitio Bagang', 'Sitio Kakilingan', 'Sitio Unwas', 'Sitio Payudpod', 'Sitio Schoolsite']
+  };
   var CATEGORIES = ['senior', 'indigent', 'pwd', 'disaster', 'none'];
   var SOON_DAYS = 30, LOW_PCT = 20, DAY = 86400000, PH_OFFSET = 8 * 3600000;
 
@@ -44,6 +52,31 @@
     var a = /\bpurok\s*([1-5])\b/i.exec(String((r && r.address) || ''));
     return a ? 'Purok ' + a[1] : '';
   }
+  function canonicalSitio(purok, sitio) {
+    var p = String(purok || '').trim();
+    var raw = String(sitio || '').trim().toLowerCase();
+    var bare = raw.replace(/^sitio\s+/i, '').trim();
+    var list = SITIOS_BY_PUROK[p];
+    if (!list || !bare) return '';
+    for (var i = 0; i < list.length; i++) {
+      var base = list[i].replace(/^sitio\s+/i, '').toLowerCase();
+      if (list[i].toLowerCase() === raw || base === bare) return list[i];
+    }
+    return '';
+  }
+  function sitioOf(r) {
+    var p = purokOf(r), list = SITIOS_BY_PUROK[p];
+    if (!list) return '';
+    var rawSitio = String((r && r.sitio) || '').trim();
+    if (rawSitio) return canonicalSitio(p, rawSitio);
+    var addr = String((r && r.address) || '');
+    for (var i = 0; i < list.length; i++) {
+      var base = list[i].replace(/^sitio\s+/i, '');
+      var re = new RegExp('\\b' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (re.test(addr)) return list[i];
+    }
+    return '';
+  }
   function cleanExpiry(v) {
     v = String(v == null ? '' : v).trim(); if (!v) return '';
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if (!m) return null;
@@ -57,12 +90,23 @@
     return { status: days < 0 ? 'expired' : (days <= SOON_DAYS ? 'expiring' : 'good'), days: days };
   }
   function list(str) { return String(str || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
-  /** Does a household fall inside an event's target group / purok? (mirrors claimRelief) */
+  /** Does a household fall inside an event's target group / purok / sitio? (mirrors claimRelief) */
   function inTarget(r, ev) {
     var g = list(ev.targetGroup);
     if (!(g.indexOf('all') !== -1 || g.indexOf(r.vulnerabilityStatus || 'none') !== -1)) return false;
-    var pk = list(ev.targetPurok); if (pk.indexOf('all') !== -1) return true;
-    var p = purokOf(r); return !!p && pk.indexOf(p) !== -1;
+    var pk = list(ev.targetPurok);
+    if (pk.indexOf('all') === -1) {
+      var p = purokOf(r);
+      if (!p || pk.indexOf(p) === -1) return false;
+    }
+    if (ev.targetSitio && ev.targetSitio !== 'all') {
+      var ts = list(ev.targetSitio);
+      if (ts.indexOf('all') === -1) {
+        var rp = purokOf(r), st = sitioOf(r);
+        if (!st || ts.some(function (x) { return canonicalSitio(rp, x) === st || x.toLowerCase() === st.toLowerCase(); }) === false) return false;
+      }
+    }
+    return true;
   }
 
   // ── the statistics ──────────────────────────────────────────────────────
@@ -225,5 +269,5 @@
     return out;
   }
 
-  return { PUROKS: PUROKS, CATEGORIES: CATEGORIES, REPORT_TYPES: REPORT_TYPES, SOON_DAYS: SOON_DAYS, build: build, forReport: forReport, isReportType: isReportType, purokOf: purokOf, expiryStatus: expiryStatus, cleanExpiry: cleanExpiry, inTarget: inTarget, safeText: safeText, dayOf: dayOf };
+  return { PUROKS: PUROKS, SITIOS_BY_PUROK: SITIOS_BY_PUROK, CATEGORIES: CATEGORIES, REPORT_TYPES: REPORT_TYPES, SOON_DAYS: SOON_DAYS, build: build, forReport: forReport, isReportType: isReportType, purokOf: purokOf, sitioOf: sitioOf, canonicalSitio: canonicalSitio, expiryStatus: expiryStatus, cleanExpiry: cleanExpiry, inTarget: inTarget, safeText: safeText, dayOf: dayOf };
 });

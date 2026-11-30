@@ -63,7 +63,7 @@
       ],
       "$rid": {
         ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (!data.exists() && newData.exists() && $rid.matches(/^res_[0-9]{10,16}_[a-z0-9]{5,12}$/))",
-        ".validate": "newData.hasChildren(['id','name','address','contact','familySize','vulnerabilityStatus','eligible','registeredAt'])",
+        ".validate": "newData.hasChildren(['id','name','address','contact','familySize','vulnerabilityStatus','eligible','registeredAt']) && ((data.exists() && (!newData.child('sitio').exists() || newData.child('sitio').val() === '' || newData.child('sitio').val() === data.child('sitio').val())) || (newData.hasChildren(['purok','sitio']) && ((newData.child('purok').val() === 'Purok 1' && newData.child('sitio').val() === 'Sitio Oit') || ((newData.child('purok').val() === 'Purok 2' || newData.child('purok').val() === 'Purok 3' || newData.child('purok').val() === 'Purok 4') && newData.child('sitio').val() === 'Sitio Ilong') || (newData.child('purok').val() === 'Purok 5' && (newData.child('sitio').val() === 'Sitio Kamanggaan' || newData.child('sitio').val() === 'Sitio Baliwet' || newData.child('sitio').val() === 'Sitio Bagang' || newData.child('sitio').val() === 'Sitio Kakilingan' || newData.child('sitio').val() === 'Sitio Unwas' || newData.child('sitio').val() === 'Sitio Payudpod' || newData.child('sitio').val() === 'Sitio Schoolsite')))))",
         "id": {
           ".validate": "newData.val() === $rid"
         },
@@ -78,6 +78,12 @@
         },
         "purok": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
+        },
+        "sitio": {
+          ".validate": "newData.isString() && ((data.parent().exists() && (newData.val() === '' || newData.val() === data.val())) || (newData.parent().child('purok').val() === 'Purok 1' && newData.val() === 'Sitio Oit') || ((newData.parent().child('purok').val() === 'Purok 2' || newData.parent().child('purok').val() === 'Purok 3' || newData.parent().child('purok').val() === 'Purok 4') && newData.val() === 'Sitio Ilong') || (newData.parent().child('purok').val() === 'Purok 5' && (newData.val() === 'Sitio Kamanggaan' || newData.val() === 'Sitio Baliwet' || newData.val() === 'Sitio Bagang' || newData.val() === 'Sitio Kakilingan' || newData.val() === 'Sitio Unwas' || newData.val() === 'Sitio Payudpod' || newData.val() === 'Sitio Schoolsite')))"
+        },
+        "landmark": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 140"
         },
         "householdHead": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 120"
@@ -197,6 +203,9 @@
         "purok": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 80"
         },
+        "sitio": {
+          ".validate": "newData.isString() && ((data.parent().exists() && (newData.val() === '' || newData.val() === data.val())) || (newData.parent().child('purok').val() === 'Purok 1' && newData.val() === 'Sitio Oit') || ((newData.parent().child('purok').val() === 'Purok 2' || newData.parent().child('purok').val() === 'Purok 3' || newData.parent().child('purok').val() === 'Purok 4') && newData.val() === 'Sitio Ilong') || (newData.parent().child('purok').val() === 'Purok 5' && (newData.val() === 'Sitio Kamanggaan' || newData.val() === 'Sitio Baliwet' || newData.val() === 'Sitio Bagang' || newData.val() === 'Sitio Kakilingan' || newData.val() === 'Sitio Unwas' || newData.val() === 'Sitio Payudpod' || newData.val() === 'Sitio Schoolsite')))"
+        },
         "contact": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
         },
@@ -308,6 +317,9 @@
           ".validate": "newData.isString() && newData.val().length <= 250"
         },
         "targetPurok": {
+          ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "targetSitio": {
           ".validate": "newData.isString() && newData.val().length <= 250"
         },
         "items": {

@@ -323,7 +323,7 @@ function getAuditTrail() {
 // ═════════════════════════════════════════════════════════════
 function portalProjection(r) {
   var p = {
-    name: clean(r.name, 120), address: clean(r.address, 200), purok: clean(r.purok, 80), contact: clean(r.contact, 30),
+    name: clean(r.name, 120), address: clean(r.address, 200), purok: clean(r.purok, 80), sitio: clean(r.sitio, 80), contact: clean(r.contact, 30),
     familySize: r.familySize || 1, vulnerabilityStatus: r.vulnerabilityStatus || 'none',
     idType: clean(r.idType, 30), idVerified: !!r.idVerified, eligible: !!r.eligible,
     eligibilityReason: clean(r.eligibilityReason, 120), revoked: !!r.revoked,
@@ -408,6 +408,14 @@ function registerResident(data, pending) {
   var rid = pending && pending.rid ? pending.rid : genId('res');
   var token = pending && pending.token ? pending.token : newToken();
   if (data.purok && PUROK_OPTIONS.indexOf(data.purok) === -1) return Promise.reject(fail('bad-purok'));
+  var rawSitio = clean(data.sitio, 80);
+  var sitioNorm = '';
+  if (data.sitio !== undefined || data.purok) {
+    if (!data.purok) return Promise.reject(fail('bad-purok'));
+    if (!rawSitio) return Promise.reject(fail('bad-sitio'));
+    sitioNorm = canonicalSitio(data.purok, rawSitio);
+    if (!sitioNorm) return Promise.reject(fail('bad-sitio'));
+  }
   var dob = cleanDateOfBirth(data.dateOfBirth);
   if (dob === null) return Promise.reject(fail('bad-dob'));
   var sex = String(data.sexAtBirth || '').trim();
@@ -426,7 +434,7 @@ function registerResident(data, pending) {
   }).then(function (lk) {
     var resident = {
       id: rid, name: data.name, address: data.address, contact: data.contact,
-      purok: data.purok || '', familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
+      purok: data.purok || '', sitio: sitioNorm, familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
       householdHead: data.name, firstName: split.firstName, middleName: split.middleName,
       lastName: split.lastName, suffix: split.suffix,
       dateOfBirth: dob, sexAtBirth: sex, civilStatus: civilStatus,
@@ -436,6 +444,8 @@ function registerResident(data, pending) {
       idPhotoRejectReason: '',
       qrToken: token, lookupKey: lk, registeredAt: SERVER_TS, updatedAt: SERVER_TS
     };
+    var landmarkVal = clean(data.landmark, 140);
+    if (landmarkVal) resident.landmark = landmarkVal;
     if (data.idPhoto) {
       resident.idPhoto = data.idPhoto;
       resident.idPhotoSubmittedAt = SERVER_TS;
@@ -526,12 +536,88 @@ function issuePortalAccess(r) {
 // ═════════════════════════════════════════════════════════════
 //  RESIDENTS (staff)
 // ═════════════════════════════════════════════════════════════
-var PORTAL_MIRROR = ['eligible', 'eligibilityReason', 'revoked', 'idVerified', 'idPhotoStatus', 'idPhotoRejectReason', 'purok'];
+var PORTAL_MIRROR = ['eligible', 'eligibilityReason', 'revoked', 'idVerified', 'idPhotoStatus', 'idPhotoRejectReason', 'purok', 'sitio'];
 /** The ONLY purok choices in the whole system (registration, profiles, events, filters, reports). */
 var PUROK_OPTIONS = ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'];
 /**
+ * Official Purok-to-Sitio mapping for Barangay Sta. Fe, San Marcelino, Zambales.
+ * Note: 'Oit' (Purok 1) and 'Ilong' (Purok 2-4) use the supplied project mapping
+ * and require official Barangay confirmation prior to production lock.
+ */
+var SITIOS_BY_PUROK = {
+  'Purok 1': ['Sitio Oit'],
+  'Purok 2': ['Sitio Ilong'],
+  'Purok 3': ['Sitio Ilong'],
+  'Purok 4': ['Sitio Ilong'],
+  'Purok 5': [
+    'Sitio Kamanggaan',
+    'Sitio Baliwet',
+    'Sitio Bagang',
+    'Sitio Kakilingan',
+    'Sitio Unwas',
+    'Sitio Payudpod',
+    'Sitio Schoolsite'
+  ]
+};
+function sitiosForPurok(purok) {
+  return SITIOS_BY_PUROK[purok] ? SITIOS_BY_PUROK[purok].slice() : [];
+}
+function allSitioOptions() {
+  var seen = {}, out = [];
+  PUROK_OPTIONS.forEach(function (pk) {
+    (SITIOS_BY_PUROK[pk] || []).forEach(function (st) {
+      if (!seen[st]) { seen[st] = true; out.push(st); }
+    });
+  });
+  return out;
+}
+function canonicalSitio(purok, sitio) {
+  var p = String(purok || '').trim();
+  var raw = String(sitio || '').trim().toLowerCase();
+  var bare = raw.replace(/^sitio\s+/i, '').trim();
+  if (!p || !bare || !SITIOS_BY_PUROK[p]) return '';
+  var list = SITIOS_BY_PUROK[p];
+  for (var i = 0; i < list.length; i++) {
+    var base = list[i].replace(/^sitio\s+/i, '').toLowerCase();
+    if (list[i].toLowerCase() === raw || base === bare) return list[i];
+  }
+  return '';
+}
+function isSitioInPurok(purok, sitio) {
+  return !!canonicalSitio(purok, sitio);
+}
+function sitioOf(r) {
+  var p = purokOf(r);
+  if (!p || !SITIOS_BY_PUROK[p]) return '';
+  var s = String((r && r.sitio) || '').trim();
+  if (s) return canonicalSitio(p, s);
+  var addr = String((r && r.address) || '');
+  var list = SITIOS_BY_PUROK[p];
+  for (var i = 0; i < list.length; i++) {
+    var base = list[i].replace(/^sitio\s+/i, '');
+    var re = new RegExp('\\b' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+    if (re.test(addr)) return list[i];
+  }
+  return '';
+}
+function locationReviewStatus(r) {
+  var p = purokOf(r);
+  var rawSitio = String((r && r.sitio) || '').trim();
+  if (!p) {
+    return { needsReview: true, reason: 'missing-purok', rawPurok: String((r && r.purok) || ''), rawSitio: rawSitio };
+  }
+  if (rawSitio && !canonicalSitio(p, rawSitio)) {
+    return { needsReview: true, reason: 'invalid-sitio', rawPurok: p, rawSitio: rawSitio };
+  }
+  var st = sitioOf(r);
+  if (!st) {
+    return { needsReview: true, reason: 'missing-sitio', rawPurok: p, rawSitio: rawSitio };
+  }
+  return { needsReview: false, reason: '', purok: p, sitio: st };
+}
+/**
  * Which purok (1-5) a household belongs to: the stored purok if it is one of the valid options, else 'Purok N' found in the
- * address (older records), else '' (= no valid purok; shown as "needs update"). Outdated values such as old sitio names are never returned.
+ * address (older records), else '' (= no valid purok; shown as "needs update"). Outdated values are never returned.
  */
 function purokOf(r) {
   var p = String((r && r.purok) || '').trim().replace(/\s+/g, ' '), m = /^purok\s*([1-5])$/i.exec(p);
@@ -557,6 +643,41 @@ function countByPurok(residents) {
   if (map['Unassigned']) order.push('Unassigned');
   return { rows: order.map(function (p) { return map[p]; }), total: total, totalMembers: totalMembers };
 }
+function countBySitio(residents) {
+  var groups = PUROK_OPTIONS.map(function (pk) {
+    var sMap = {}, sList = sitiosForPurok(pk);
+    sList.forEach(function (st) { sMap[st] = { purok: pk, sitio: st, residents: 0, members: 0 }; });
+    return { purok: pk, sMap: sMap, sList: sList, unassigned: 0, unassignedMembers: 0 };
+  });
+  var gByPurok = {}; groups.forEach(function (g) { gByPurok[g.purok] = g; });
+  var totalNoValid = 0, totalNoValidMembers = 0;
+  residents.forEach(function (r) {
+    var pk = purokOf(r), m = parseInt(r.familySize, 10) || 1;
+    if (!pk || !gByPurok[pk]) { totalNoValid++; totalNoValidMembers += m; return; }
+    var st = sitioOf(r);
+    if (st && gByPurok[pk].sMap[st]) {
+      gByPurok[pk].sMap[st].residents++;
+      gByPurok[pk].sMap[st].members += m;
+    } else {
+      gByPurok[pk].unassigned++;
+      gByPurok[pk].unassignedMembers += m;
+      totalNoValid++;
+      totalNoValidMembers += m;
+    }
+  });
+  return {
+    groups: groups.map(function (g) {
+      return {
+        purok: g.purok,
+        sitios: g.sList.map(function (st) { return g.sMap[st]; }),
+        unassigned: g.unassigned,
+        unassignedMembers: g.unassignedMembers
+      };
+    }),
+    unassignedTotal: totalNoValid,
+    unassignedMembers: totalNoValidMembers
+  };
+}
 /** 'all' or a comma list restricted to the valid puroks (outdated names are dropped). '' when nothing valid is selected. */
 function cleanPurokTargets(v) {
   var list = (Array.isArray(v) ? v : String(v == null || v === '' ? 'all' : v).split(',')).map(function (x) { return String(x).trim(); }).filter(Boolean);
@@ -564,14 +685,44 @@ function cleanPurokTargets(v) {
   var ok = PUROK_OPTIONS.filter(function (p) { return list.indexOf(p) !== -1; });
   return ok.length === PUROK_OPTIONS.length ? 'all' : ok.join(',');
 }
-/** Staff: move a household to another purok (updates the record and the resident's own portal copy). */
-function updateResidentPurok(id, purok) {
+/** 'all' or a comma list restricted to valid Sitios belonging to `targetPurok`. */
+function cleanSitioTargets(v, targetPurok) {
+  var allowedPuroks = (!targetPurok || targetPurok === 'all') ? PUROK_OPTIONS : String(targetPurok).split(',').map(function (x) { return x.trim(); }).filter(function (x) { return PUROK_OPTIONS.indexOf(x) !== -1; });
+  if (!allowedPuroks.length) return '';
+  var validSitios = [], seen = {};
+  allowedPuroks.forEach(function (pk) {
+    sitiosForPurok(pk).forEach(function (st) {
+      if (!seen[st]) { seen[st] = true; validSitios.push(st); }
+    });
+  });
+  var list = (Array.isArray(v) ? v : String(v == null || v === '' ? 'all' : v).split(',')).map(function (x) { return String(x).trim(); }).filter(Boolean);
+  if (!list.length || list.indexOf('all') !== -1) return 'all';
+  var ok = validSitios.filter(function (st) {
+    var base = st.replace(/^sitio\s+/i, '').toLowerCase();
+    return list.some(function (item) {
+      var il = item.toLowerCase();
+      return il === st.toLowerCase() || il.replace(/^sitio\s+/i, '').trim() === base;
+    });
+  });
+  return ok.length === validSitios.length ? 'all' : ok.join(',');
+}
+/** Staff: move a household to another purok and sitio (updates the record and the resident's own portal copy). */
+function updateResidentPurok(id, purok, sitio) {
   if (PUROK_OPTIONS.indexOf(purok) === -1) return Promise.reject(fail('bad-purok'));
+  var trimmed = String(sitio == null ? '' : sitio).trim();
+  if (!trimmed) return Promise.reject(fail('bad-sitio'));
+  var nextSitio = canonicalSitio(purok, trimmed);
+  if (!nextSitio) return Promise.reject(fail('bad-sitio'));
   return getResidentById(id).then(function (r) {
     if (!r) throw fail('missing-resident');
-    if (r.purok === purok) return { changed: false };
-    var up = {}; addResidentUpdates(up, r, { purok: purok, updatedAt: SERVER_TS });
-    auditOps(up, 'UPDATE', 'resident', id, r.name + ': purok ' + (r.purok || '—') + ' → ' + purok);
+    var curSitio = r.sitio || '';
+    if (r.purok === purok && curSitio === nextSitio) return { changed: false };
+    var up = {};
+    var patch = { purok: purok, sitio: nextSitio, updatedAt: SERVER_TS };
+    addResidentUpdates(up, r, patch);
+    var locLabel = purok + ' / ' + nextSitio;
+    var oldLabel = (r.purok || '-') + (curSitio ? ' / ' + curSitio : '');
+    auditOps(up, 'UPDATE', 'resident', id, r.name + ': location ' + oldLabel + ' -> ' + locLabel);
     return db.ref().update(up).then(function () { return { changed: true }; });
   });
 }
@@ -938,12 +1089,16 @@ function updateEvent(id, f) {
     if (!s.exists()) throw fail('missing-event');
     var e = s.val(), tg = Array.isArray(f.targetGroup) ? f.targetGroup.join(',') : String(f.targetGroup || 'all'), tp = cleanPurokTargets(f.targetPurok);
     if (!tp) throw fail('bad-event');
+    var hasTsArg = f.targetSitio !== undefined;
+    var ts = hasTsArg ? cleanSitioTargets(f.targetSitio, tp) : 'all';
+    if (hasTsArg && !ts) throw fail('bad-event');
     var next = { title: clean(f.title, 120), description: clean(f.description, 1000), eventDate: f.eventDate, eventTime: f.eventTime || '',
       location: clean(f.location, 150) || 'Barangay Sta. Fe', targetGroup: clean(tg, 250) || 'all', targetPurok: clean(tp, 250) || 'all' };
+    if (hasTsArg || (e.targetSitio != null && e.targetSitio !== 'all')) next.targetSitio = clean(ts, 250) || 'all';
     if (!next.title || !/^\d{4}-\d{2}-\d{2}$/.test(next.eventDate || '') || (next.eventTime && !/^\d{2}:\d{2}$/.test(next.eventTime))) throw fail('bad-event');
     var up = {}, changed = [];
     Object.keys(next).forEach(function (k) {
-      if (String(e[k] == null ? (k === 'targetGroup' || k === 'targetPurok' ? 'all' : '') : e[k]) !== String(next[k])) { changed.push(k); up['events/' + id + '/' + k] = next[k]; }
+      if (String(e[k] == null ? ((k === 'targetGroup' || k === 'targetPurok' || k === 'targetSitio') ? 'all' : '') : e[k]) !== String(next[k])) { changed.push(k); up['events/' + id + '/' + k] = next[k]; }
     });
     if (!changed.length) return { id: id, changed: [] };
     up['events/' + id + '/updatedAt'] = SERVER_TS;
@@ -1061,7 +1216,7 @@ function getPublicDistributionEvents() {
 function onEventsChange(cb, errCb) {
   return listen(db.ref('events'), function (s) { return snapToList(s).sort(function (a, b) { return String(a.eventDate + (a.eventTime || '')).localeCompare(String(b.eventDate + (b.eventTime || ''))); }); }, cb, errCb);
 }
-function addEvent(title, description, category, eventDate, eventTime, location, items, targetGroup, targetPurok) {
+function addEvent(title, description, category, eventDate, eventTime, location, items, targetGroup, targetPurok, targetSitio) {
   title = clean(title, 120);
   if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate || '')) return Promise.reject(fail('bad-event'));
   if (category === 'distribution' && !(items && Object.keys(items).length)) return Promise.reject(fail('no-items'));
@@ -1069,6 +1224,8 @@ function addEvent(title, description, category, eventDate, eventTime, location, 
   var tgStr = Array.isArray(targetGroup) ? targetGroup.join(',') : String(targetGroup || 'all');
   var tpStr = cleanPurokTargets(targetPurok);
   if (!tpStr) return Promise.reject(fail('bad-event'));
+  var tsStr = (targetSitio !== undefined) ? cleanSitioTargets(targetSitio, tpStr) : 'all';
+  if (targetSitio !== undefined && !tsStr) return Promise.reject(fail('bad-event'));
   var ev = {
     id: id,
     title: title,
@@ -1083,6 +1240,7 @@ function addEvent(title, description, category, eventDate, eventTime, location, 
     status: 'upcoming',
     createdAt: SERVER_TS
   };
+  if (tsStr && tsStr !== 'all') ev.targetSitio = clean(tsStr, 250);
   if (category === 'distribution') ev.items = items;
   up['events/' + id] = ev;
   auditOps(up, 'ADD_EVENT', 'event', id, title);
@@ -1166,6 +1324,16 @@ function claimRelief(eventId, residentId) {
       });
       if (!purokMatch) {
         return rejected('wrongpurok', 'Target purok mismatch (' + ev.targetPurok + ')');
+      }
+    }
+    if (ev.targetSitio && ev.targetSitio !== 'all') {
+      var allowedSitios = ev.targetSitio.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      var resSitio = sitioOf(r);
+      var sitioMatch = allowedSitios.some(function (st) {
+        return st === 'all' || (resSitio && (resSitio.toLowerCase() === st.toLowerCase() || (resPurok && canonicalSitio(resPurok, st) === resSitio)));
+      });
+      if (!sitioMatch) {
+        return rejected('wrongsitio', 'Target sitio mismatch (' + ev.targetSitio + ')');
       }
     }
 

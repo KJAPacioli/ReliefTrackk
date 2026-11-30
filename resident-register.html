@@ -200,12 +200,12 @@
                   <span>[✓] Rehistrado sa: Barangay Sta. Fe, San Marcelino, Zambales</span>
                 </div>
 
-                <!-- Standardized Purok Selector (Purok 1–5 only) -->
+                <!-- Standardized Purok Selector -->
                 <div class="fg" style="margin-bottom:10px;">
                   <label class="fl" for="rPurokSelect">Purok sa Barangay Sta. Fe *</label>
                   <div class="fw">
-                    <select id="rPurokSelect" class="fw-select">
-                      <option value="">-- Pumili ng Purok (1–5) --</option>
+                    <select id="rPurokSelect" class="fw-select" required>
+                      <option value="">-- Pumili ng Purok (1-5) --</option>
                       <option value="Purok 1">Purok 1</option>
                       <option value="Purok 2">Purok 2</option>
                       <option value="Purok 3">Purok 3</option>
@@ -217,31 +217,33 @@
                   <input type="hidden" id="rPurok" value="" />
                 </div>
 
-                <!-- Standardized Street / Sitio Selector -->
+                <!-- Standardized Sitio Selector (depends on selected Purok) -->
                 <div class="fg" style="margin-bottom:10px;">
-                  <label class="fl" for="rStreetSelect">Street / Sitio sa Napiling Purok *</label>
+                  <label class="fl" for="rSitioSelect">Sitio sa Napiling Purok *</label>
                   <div class="fw">
-                    <select id="rStreetSelect" class="fw-select">
-                      <option value="">-- Pumili muna ng Purok sa itaas --</option>
+                    <select id="rSitioSelect" class="fw-select" required>
+                      <option value="">-- Pumili ng Sitio --</option>
                     </select>
                   </div>
+                  <input type="hidden" id="rSitio" value="" />
+                  <div class="field-hint">Pumili muna ng Purok upang makita ang mga Sitio sa loob nito.</div>
                 </div>
 
-                <!-- House No. / Street / Block & Lot -->
+                <!-- House No. / Specific Street / Landmark within Sitio -->
                 <div class="fg" style="margin-bottom:10px;">
-                  <label class="fl" for="rStreet">House No. / Specific Street / Landmark *</label>
+                  <label class="fl" for="rStreet">House No. / Specific Street / Landmark</label>
                   <div class="fw">
-                    <input type="text" id="rStreet" placeholder="hal. House 142, Main Road / Block 2 Lot 5"
+                    <input type="text" id="rStreet" placeholder="hal. House 142, Malapit sa Barangay Hall o Kapilya"
                       maxlength="140" />
                   </div>
-                  <div class="field-hint">Awtomatikong napupunan mula sa Street dropdown o maaaring lagyan ng house number at landmark.</div>
+                  <div class="field-hint">Opsiyonal: ilagay ang numero ng bahay o palatandaan sa napiling Sitio.</div>
                 </div>
 
                 <!-- Preserved Full Address field (synchronized) -->
                 <div class="fg" style="margin-bottom:10px;">
                   <label class="fl" for="rA">Full Address (Barangay Sta. Fe) *</label>
                   <div class="fw">
-                    <input type="text" id="rA" placeholder="House No., Purok, Barangay Sta. Fe, San Marcelino, Zambales"
+                    <input type="text" id="rA" placeholder="House No./Specific Street/Landmark, Sitio, Purok, Barangay Sta. Fe, San Marcelino, Zambales"
                       maxlength="200" />
                   </div>
                 </div>

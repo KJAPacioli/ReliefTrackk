@@ -266,7 +266,10 @@
 
   function render(r) {
     portal = r;
-    setText('qName', r.name || '—'); setText('qAddress', r.address || '—'); setText('qPurok', r.purok || '—');
+    var resolvedPurok = (typeof purokOf === 'function' ? purokOf(r) : '') || r.purok || '—';
+    var resolvedSitio = (typeof sitioOf === 'function' ? sitioOf(r) : '') || r.sitio || '—';
+    setText('qName', r.name || '—'); setText('qAddress', r.address || '—');
+    setText('qPurok', resolvedPurok); setText('qSitio', resolvedSitio);
     setText('qContact', r.contact || '—'); setText('qFamily', (r.familySize || 1) + ' member(s)');
     setText('qVstatus', VSTATUS_LABELS[r.vulnerabilityStatus] || 'None');
     renderStatus(r); renderEligibility(r); renderIdStatus(r);
@@ -337,18 +340,25 @@
 
         var puroks = (e.targetPurok || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         var isPurokAll = !puroks.length || puroks.indexOf('all') !== -1;
-        var residentPurok = portal ? (portal.purok || portal.address || '') : '';
+        var residentPurok = portal ? ((typeof purokOf === 'function' ? purokOf(portal) : '') || portal.purok || '') : '';
         var purokMatches = isPurokAll || puroks.some(function (p) {
           return residentPurok && residentPurok.indexOf(p) !== -1;
         });
 
-        var isResidentTargeted = groupMatches && purokMatches;
+        var sitios = (e.targetSitio || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        var isSitioAll = !sitios.length || sitios.indexOf('all') !== -1;
+        var residentSitio = portal ? ((typeof sitioOf === 'function' ? sitioOf(portal) : '') || '') : '';
+        var sitioMatches = isSitioAll || sitios.some(function (st) {
+          if (!residentSitio) return false;
+          if (residentSitio.toLowerCase() === st.toLowerCase()) return true;
+          return typeof canonicalSitio === 'function' && residentPurok && canonicalSitio(residentPurok, st) === residentSitio;
+        });
+
+        var isResidentTargeted = groupMatches && purokMatches && sitioMatches;
         var targetLabel = isForAll
           ? 'Lahat ng Rehistradong Residente'
           : groups.map(function (g) { return VSTATUS_TARGET_NAMES[g] || g; }).join(', ');
-        var purokLabel = isPurokAll
-          ? 'Lahat ng Purok'
-          : puroks.join(', ');
+        var purokLabel = (isPurokAll ? 'Lahat ng Purok' : puroks.join(', ')) + (isSitioAll ? '' : ' (' + sitios.join(', ') + ')');
 
         var eligibilityTag = '';
         var targetAdvisory = '';
@@ -602,6 +612,7 @@
     var resName = (document.getElementById('qName') && document.getElementById('qName').textContent) || (portal && portal.name) || '—';
     var resAddress = (document.getElementById('qAddress') && document.getElementById('qAddress').textContent) || (portal && portal.address) || '—';
     var resPurok = (document.getElementById('qPurok') && document.getElementById('qPurok').textContent) || (portal && portal.purok) || '—';
+    var resSitio = (document.getElementById('qSitio') && document.getElementById('qSitio').textContent) || (portal && portal.sitio) || '—';
     var resContact = (document.getElementById('qContact') && document.getElementById('qContact').textContent) || (portal && portal.contact) || '—';
     var resFamily = (document.getElementById('qFamily') && document.getElementById('qFamily').textContent) || (portal && ((portal.familySize || 1) + ' member(s)')) || '—';
     var resCategory = (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || (portal && (VSTATUS_LABELS[portal.vulnerabilityStatus] || 'None')) || '—';
@@ -734,10 +745,11 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillText('BARANGAY RECORD', bRecX + bRecW / 2, bRecY + bRecH / 2);
 
+      var sitioCardVal = (resSitio && resSitio !== '—') ? ((/^sitio\s+/i.test(resSitio) ? resSitio : ('Sitio ' + resSitio))) : '';
       var fields = [
         { label: 'NAME', value: resName },
         { label: 'ADDRESS', value: resAddress, isAddress: true },
-        { label: 'PUROK', value: resPurok },
+        { label: 'PUROK / SITIO', value: sitioCardVal ? (resPurok + ' - ' + sitioCardVal) : resPurok },
         { label: 'CONTACT', value: resContact },
         { label: 'FAMILY', value: resFamily },
         { label: 'CATEGORY', value: resCategory }
@@ -989,6 +1001,7 @@
       setText('printName', (document.getElementById('qName') && document.getElementById('qName').textContent) || (portal && portal.name) || '—');
       setText('printAddress', (document.getElementById('qAddress') && document.getElementById('qAddress').textContent) || (portal && portal.address) || '—');
       setText('printPurok', (document.getElementById('qPurok') && document.getElementById('qPurok').textContent) || (portal && portal.purok) || '—');
+      setText('printSitio', (document.getElementById('qSitio') && document.getElementById('qSitio').textContent) || (portal && portal.sitio) || '—');
       setText('printContact', (document.getElementById('qContact') && document.getElementById('qContact').textContent) || (portal && portal.contact) || '—');
       setText('printFamily', (document.getElementById('qFamily') && document.getElementById('qFamily').textContent) || (portal && ((portal.familySize || 1) + ' member(s)')) || '—');
       setText('printCategory', (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || (portal && (VSTATUS_LABELS[portal.vulnerabilityStatus] || 'None')) || '—');

@@ -178,51 +178,85 @@
     });
   }
 
-  // ── Standardized Purok & Street Dropdown Synchronization ────
-  var STREETS_BY_PUROK = {
-    'Purok 1': ['Main Street', 'Riverside Road', 'Zone 1 Street', 'San Jose Street', 'Sitio Centro 1', 'Iba pa / Tukuyin ang Landmark o House No.'],
-    'Purok 2': ['Central Avenue', 'Market Road', 'Elementary School Road', 'Sunrise Street', 'Sitio Centro 2', 'Iba pa / Tukuyin ang Landmark o House No.'],
-    'Purok 3': ['Barangay Hall Street', 'Health Center Road', 'Plaza Street', 'Maharlika Street', 'Sitio Centro 3', 'Iba pa / Tukuyin ang Landmark o House No.'],
-    'Purok 4': ['Mabini Street', 'Rizal Street', 'Chapel Lane', 'Valley Road', 'Sitio Centro 4', 'Iba pa / Tukuyin ang Landmark o House No.'],
-    'Purok 5': ['Acacia Street', 'Narra Street', 'Hillside Road', 'Boundary Street', 'Sitio Centro 5', 'Iba pa / Tukuyin ang Landmark o House No.']
+  // ── Standardized Purok & Sitio Dropdown Synchronization ────
+  // Note: 'Sitio Oit' (Purok 1) and 'Sitio Ilong' (Purok 2-4) use supplied project mapping and require Barangay confirmation.
+  var SITIOS_BY_PUROK = (typeof window !== 'undefined' && window.SITIOS_BY_PUROK) ? window.SITIOS_BY_PUROK : {
+    'Purok 1': ['Sitio Oit'],
+    'Purok 2': ['Sitio Ilong'],
+    'Purok 3': ['Sitio Ilong'],
+    'Purok 4': ['Sitio Ilong'],
+    'Purok 5': [
+      'Sitio Kamanggaan',
+      'Sitio Baliwet',
+      'Sitio Bagang',
+      'Sitio Kakilingan',
+      'Sitio Unwas',
+      'Sitio Payudpod',
+      'Sitio Schoolsite'
+    ]
   };
 
   var elPurokSelect = document.getElementById('rPurokSelect');
   var elPurok = document.getElementById('rPurok');
-  var elStreetSelect = document.getElementById('rStreetSelect');
-  var elStreet = document.getElementById('rStreet');
+  var elSitioSelect = document.getElementById('rSitioSelect');
+  var elSitio = document.getElementById('rSitio');
+  var elStreet = document.getElementById('rStreet') || document.getElementById('rLandmark');
   var elA = document.getElementById('rA');
 
-  function populateStreetDropdown(purok) {
-    if (!elStreetSelect) return;
-    elStreetSelect.innerHTML = '';
-    if (!purok || !STREETS_BY_PUROK[purok]) {
-      var opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = '-- Pumili muna ng Purok sa itaas --';
-      elStreetSelect.appendChild(opt);
-      return;
+  function canonicalSitioChoice(purok, sitio) {
+    if (typeof canonicalSitio === 'function') return canonicalSitio(purok, sitio);
+    var list = SITIOS_BY_PUROK[String(purok || '').trim()] || [];
+    var raw = String(sitio || '').trim().toLowerCase();
+    var bare = raw.replace(/^sitio\s+/i, '').trim();
+    if (!bare) return '';
+    for (var i = 0; i < list.length; i++) {
+      var base = list[i].replace(/^sitio\s+/i, '').toLowerCase();
+      if (list[i].toLowerCase() === raw || base === bare) return list[i];
     }
+    return '';
+  }
+
+  function isValidSitioChoice(purok, sitio) {
+    return !!canonicalSitioChoice(purok, sitio);
+  }
+
+  function populateSitioDropdown(purok, preserveValue) {
+    if (!elSitioSelect) return;
+    var cur = preserveValue !== undefined ? preserveValue : elSitioSelect.value;
+    elSitioSelect.innerHTML = '';
     var defOpt = document.createElement('option');
     defOpt.value = '';
-    defOpt.textContent = '-- Pumili ng Street / Sitio (' + purok + ') --';
-    elStreetSelect.appendChild(defOpt);
-    STREETS_BY_PUROK[purok].forEach(function (st) {
+    defOpt.textContent = '-- Pumili ng Sitio --';
+    elSitioSelect.appendChild(defOpt);
+    var list = (purok && SITIOS_BY_PUROK[purok]) ? SITIOS_BY_PUROK[purok] : [];
+    list.forEach(function (st) {
       var o = document.createElement('option');
       o.value = st;
       o.textContent = st;
-      elStreetSelect.appendChild(o);
+      elSitioSelect.appendChild(o);
     });
+    var matched = canonicalSitioChoice(purok, cur);
+    if (matched) {
+      elSitioSelect.value = matched;
+      if (elSitio) elSitio.value = matched;
+    } else {
+      elSitioSelect.value = '';
+      if (elSitio) elSitio.value = '';
+    }
   }
 
   function syncAddress() {
-    if (!elA) return;
     var p = elPurokSelect ? elPurokSelect.value : (elPurok ? elPurok.value : '');
-    var st = elStreet ? elStreet.value.trim() : '';
+    var rawSt = elSitioSelect ? elSitioSelect.value : (elSitio ? elSitio.value.trim() : '');
+    var matchedSitio = canonicalSitioChoice(p, rawSt);
+    var lm = elStreet ? elStreet.value.trim() : '';
     if (elPurok) elPurok.value = p;
-    if (st || p) {
+    if (elSitio) elSitio.value = matchedSitio;
+    if (!elA) return;
+    if (lm || matchedSitio || p) {
       var parts = [];
-      if (st) parts.push(st);
+      if (lm) parts.push(lm);
+      if (matchedSitio) parts.push(matchedSitio);
       if (p) parts.push(p);
       parts.push('Barangay Sta. Fe, San Marcelino, Zambales');
       elA.value = parts.join(', ');
@@ -231,18 +265,16 @@
 
   if (elPurokSelect) {
     elPurokSelect.addEventListener('change', function () {
-      populateStreetDropdown(this.value);
+      populateSitioDropdown(this.value, '');
       syncAddress();
     });
   }
 
-  if (elStreetSelect) {
-    elStreetSelect.addEventListener('change', function () {
-      if (this.value && this.value.indexOf('Iba pa') === -1) {
-        if (elStreet) elStreet.value = this.value;
-      } else if (this.value) {
-        if (elStreet && !elStreet.value) elStreet.value = 'House / Landmark, ' + (elPurokSelect ? elPurokSelect.value : '');
-      }
+  if (elSitioSelect) {
+    elSitioSelect.addEventListener('change', function () {
+      var p = elPurokSelect ? elPurokSelect.value : (elPurok ? elPurok.value : '');
+      var matchedSitio = canonicalSitioChoice(p, this.value);
+      if (elSitio) elSitio.value = matchedSitio;
       syncAddress();
     });
   }
@@ -341,16 +373,18 @@
     }
 
     var hasPurok = f.purok && elPurokSelect && Array.prototype.some.call(elPurokSelect.options, function (o) { return o.value === f.purok; });
+    var matchedScanSitio = hasPurok && f.sitio ? canonicalSitioChoice(f.purok, f.sitio) : '';
     if (hasPurok) {
       elPurokSelect.value = f.purok;
-      populateStreetDropdown(f.purok);
+      populateSitioDropdown(f.purok, matchedScanSitio);
       filled = true;
     }
-    if (f.streetOrLandmark && elStreet) {
-      elStreet.value = f.streetOrLandmark;
+    var lmVal = f.landmark || f.sitioOrLandmark || '';
+    if (lmVal && elStreet) {
+      elStreet.value = lmVal;
       filled = true;
     }
-    if (hasPurok || f.streetOrLandmark) {
+    if (hasPurok || matchedScanSitio || lmVal) {
       syncAddress();
     } else if (f.fullAddress && elA) {
       elA.value = f.fullAddress;
@@ -678,7 +712,9 @@
     var civilVal = elCivilStatus ? elCivilStatus.value.trim() : '';
     var address = document.getElementById('rA').value.replace(/\s+/g, ' ').trim();
     var contactRaw = document.getElementById('rC').value.trim();
-    var purok   = (document.getElementById('rPurok') ? document.getElementById('rPurok').value : '').replace(/\s+/g, ' ').trim();
+    var purok   = (elPurokSelect && elPurokSelect.value) ? elPurokSelect.value.replace(/\s+/g, ' ').trim() : ((document.getElementById('rPurok') ? document.getElementById('rPurok').value : '').replace(/\s+/g, ' ').trim());
+    var sitio   = (elSitioSelect && elSitioSelect.value) ? elSitioSelect.value.replace(/\s+/g, ' ').trim() : ((document.getElementById('rSitio') ? document.getElementById('rSitio').value : '').replace(/\s+/g, ' ').trim());
+    var landmark = (elStreet ? elStreet.value : '').replace(/\s+/g, ' ').trim();
     var fsize   = parseInt(document.getElementById('rFsize').value, 10);
     var vstatus = document.getElementById('rVstatus').value;
     var idType  = document.getElementById('rIdType').value;
@@ -715,7 +751,15 @@
       return showError('rErr', 'Hindi wastong halaga para sa Civil Status.');
     }
 
-    // 2. Address & Sta. Fe Residency check
+    // 2. Purok, Sitio & Sta. Fe Residency check (required in all environments)
+    if (!purok || !SITIOS_BY_PUROK[purok]) {
+      return showError('rErr', 'Pakipili ang inyong Purok (Purok 1 hanggang Purok 5).');
+    }
+    var matchedSitio = canonicalSitioChoice(purok, sitio);
+    if (!sitio || !matchedSitio) {
+      return showError('rErr', 'Pakipili ang wastong Sitio para sa napiling Purok.');
+    }
+    sitio = matchedSitio;
     if (address.length < 5 || address.length > 200) return showError('rErr', 'Please enter your complete address.');
     if (/(olongapo|castillejos|subic|angeles|manila|quezon city|makati)/i.test(address) && !/sta\.?\s*fe/i.test(address)) {
       return showError('rErr', 'Ang ReliefTrack ay para lamang sa mga residente ng Barangay Sta. Fe, San Marcelino, Zambales.');
@@ -772,7 +816,7 @@
     var sfxVal = elSuffix ? elSuffix.value.trim() : '';
 
     // Ids are re-used ONLY when the very same details are re-submitted (retry after a dropped connection).
-    var fp = [name, dobClean, sexVal, civilVal, address, contact, fsize, vstatus, idType].join('|');
+    var fp = [name, dobClean, sexVal, civilVal, address, purok, sitio, contact, fsize, vstatus, idType].join('|');
     if (!pending || pending.fp !== fp) {
       pending = { rid: genId('res'), token: newToken(), fp: fp };
       sessionStorage.setItem('pendingReg', JSON.stringify(pending));
@@ -792,6 +836,8 @@
       address: address,
       contact: contact.replace(/[\s-]/g, ''),
       purok: purok.slice(0, 80),
+      sitio: sitio.slice(0, 80),
+      landmark: landmark.slice(0, 140),
       familySize: fsize,
       vulnerabilityStatus: vstatus,
       idType: idType,
@@ -837,6 +883,10 @@
             if (elSex) elSex.value = '';
             if (elCivilStatus) elCivilStatus.value = '';
             if (elSuffix) elSuffix.value = '';
+            if (elPurokSelect) elPurokSelect.value = '';
+            if (elPurok) elPurok.value = '';
+            populateSitioDropdown('', '');
+            if (elStreet) elStreet.value = '';
             updateAgePreview();
           }
           uploadedIdDataUrl = null;

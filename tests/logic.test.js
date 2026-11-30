@@ -204,7 +204,7 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     const s = run("computeStats([{id:'1',eligible:true},{id:'2',eligible:true},{id:'3',eligible:false},{id:'4',eligible:false,revoked:true,idVerified:true},{id:'5',eligible:false,idPhotoStatus:'rejected'}], {'1':{},'4':{}})");
     assert.strictEqual(s.total, 5); assert.strictEqual(s.eligible, 2); assert.strictEqual(s.distributed, 2); assert.strictEqual(s.pending, 1); assert.ok(s.pct <= 100); assert.strictEqual(s.pendingApproval, 1);
   });
-  const REG = (name, contact, extra) => "registerResident({name:'" + name + "',address:'Purok 3 Rizal St',contact:'" + (contact || '09123456789') + "',purok:'" + ((extra && extra.purok) || 'Purok 3') + "',familySize:" + ((extra && extra.size) || 4) + ",vulnerabilityStatus:'senior',idType:'Barangay ID'})";
+  const REG = (name, contact, extra) => "registerResident({name:'" + name + "',address:'Sitio Ilong, Purok 3',contact:'" + (contact || '09123456789') + "',purok:'" + ((extra && extra.purok) || 'Purok 3') + "',sitio:'" + ((extra && extra.sitio) || 'Sitio Ilong') + "',familySize:" + ((extra && extra.size) || 4) + ",vulnerabilityStatus:'senior',idType:'Barangay ID'})";
   await t('registerResident writes private record + portal + phone lookup atomically (no recovery code any more)', async () => {
     const { fb, run } = load();
     const reg = await run(REG('Juan Dela Cruz'));
@@ -287,12 +287,14 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     assert.strictEqual(c.total, 7); assert.strictEqual(c.totalMembers, 14);
     assert.deepStrictEqual([row('Purok 1').residents, row('Purok 1').members, row('Purok 5').residents, row('Purok 2').residents, row('Unassigned').residents, row('Unassigned').members], [2, 6, 1, 0, 4, 7], 'sitio, Purok 6, "Purok 10" and unknown all land in no-valid-purok');
     assert.strictEqual(c.rows.reduce((t, r) => t + r.residents, 0), c.total, 'rows add up to the total');
-    await run("registerResident({name:'Newcomer One',address:'x',contact:'09111111111',purok:'Purok 2',familySize:5,vulnerabilityStatus:'none',idType:'Barangay ID'})"); c = await count(); assert.strictEqual(row('Purok 2').residents, 1); assert.strictEqual(c.total, 8);
-    for (const bad of ['Sitio Pasbul', 'Purok 6', 'purok 2']) { let e = null; ctx.__p = bad; try { await run("registerResident({name:'Bad Purok',address:'x',contact:'09222222222',purok:__p,familySize:1,vulnerabilityStatus:'none',idType:'x'})"); } catch (x) { e = x; } assert.strictEqual(e && e.code, 'relief/bad-purok', bad); }
+    await run("registerResident({name:'Newcomer One',address:'Sitio Ilong, Purok 2',contact:'09111111111',purok:'Purok 2',sitio:'Sitio Ilong',familySize:5,vulnerabilityStatus:'none',idType:'Barangay ID'})"); c = await count(); assert.strictEqual(row('Purok 2').residents, 1); assert.strictEqual(c.total, 8);
+    for (const bad of ['Sitio Pasbul', 'Purok 6', 'purok 2']) { let e = null; ctx.__p = bad; try { await run("registerResident({name:'Bad Purok',address:'x',contact:'09222222222',purok:__p,sitio:'Sitio Ilong',familySize:1,vulnerabilityStatus:'none',idType:'x'})"); } catch (x) { e = x; } assert.strictEqual(e && e.code, 'relief/bad-purok', bad); }
     assert.strictEqual(Object.keys(fb.getAt('residents')).length, 8, 'rejected registrations create nothing');
-    const mv = await run("updateResidentPurok('r3','Purok 4')"); assert.strictEqual(mv.changed, true); c = await count(); assert.strictEqual(row('Purok 4').residents, 1); assert.strictEqual(row('Unassigned').residents, 3);
+    // staff assigns a real purok and sitio to an 'Unassigned' household, and cannot assign an old/bogus name
+    const mv = await run("updateResidentPurok('r3','Purok 4','Sitio Ilong')"); assert.strictEqual(mv.changed, true); c = await count(); assert.strictEqual(row('Purok 4').residents, 1); assert.strictEqual(row('Unassigned').residents, 3);
+    assert.strictEqual((await run("updateResidentPurok('r3','Purok 4','Sitio Ilong')")).changed, false);
     assert.strictEqual(fb.getAt('portal/' + 'c'.repeat(32) + '/purok'), 'Purok 4', "resident's own portal copy follows");
-    for (const bad of ['Sitio Pasbul', 'Purok 6', 'Nowhere']) { let err = null; ctx.__p = bad; try { await run("updateResidentPurok('r3', __p)"); } catch (e) { err = e; } assert.strictEqual(err && err.code, 'relief/bad-purok', bad); }
+    for (const bad of ['Sitio Pasbul', 'Purok 6', 'Nowhere']) { let err = null; ctx.__p = bad; try { await run("updateResidentPurok('r3', __p, 'Sitio Ilong')"); } catch (e) { err = e; } assert.strictEqual(err && err.code, 'relief/bad-purok', bad); }
     await run("deleteResident('r1')"); c = await count(); assert.strictEqual(row('Purok 1').residents, 1); assert.strictEqual((await run("countByPurok([])")).total, 0);
   });
   await t('event targets keep only Purok 1-5: outdated names are dropped; nothing valid is refused; all five collapse to "all"', async () => {
@@ -388,7 +390,7 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     assert.strictEqual(JSON.stringify(run("splitResidentName({name:'Juan Santos Dela Cruz Jr.'})")), JSON.stringify({ lastName: 'Cruz', firstName: 'Juan', middleName: 'Santos Dela', suffix: 'Jr.' }));
     assert.strictEqual(JSON.stringify(run("splitResidentName({lastName:'Dela Cruz',firstName:'Juan',middleName:'Santos',suffix:'Jr.'})")), JSON.stringify({ lastName: 'Dela Cruz', firstName: 'Juan', middleName: 'Santos', suffix: 'Jr.' }));
 
-    const reg = await run("registerResident({name:'David Dela Cruz Balario',firstName:'David',middleName:'Dela Cruz',lastName:'Balario',dateOfBirth:'1979-07-12',sexAtBirth:'Male',civilStatus:'Married',address:'Purok 3, Sta. Fe',contact:'09171112222',purok:'Purok 3',familySize:4,vulnerabilityStatus:'indigent',idType:'Barangay ID'})");
+    const reg = await run("registerResident({name:'David Dela Cruz Balario',firstName:'David',middleName:'Dela Cruz',lastName:'Balario',dateOfBirth:'1979-07-12',sexAtBirth:'Male',civilStatus:'Married',address:'Sitio Ilong, Purok 3, Sta. Fe',contact:'09171112222',purok:'Purok 3',sitio:'Sitio Ilong',familySize:4,vulnerabilityStatus:'indigent',idType:'Barangay ID'})");
     const rec = fb.getAt('residents/' + reg.rid);
     assert.strictEqual(rec.lastName, 'Balario'); assert.strictEqual(rec.dateOfBirth, '1979-07-12');
     assert.strictEqual(rec.sexAtBirth, 'Male'); assert.strictEqual(rec.civilStatus, 'Married');
@@ -402,6 +404,96 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     assert.strictEqual(fb.getAt('residents/' + reg.rid + '/suffix'), 'Sr.');
     assert.strictEqual(fb.getAt('residents/' + reg.rid + '/civilStatus'), 'Widowed');
     assert.ok(Object.values(fb.getAt('auditTrail') || {}).some((a) => a.action === 'UPDATE_DEMOGRAPHICS'));
+  });
+  await t('sitio mapping & validation: SITIOS_BY_PUROK enforces official Purok-to-Sitio membership, portal sync, update & claim targeting', async () => {
+    const { fb, run, ctx } = load(); await run("currentStaff.role='admin'");
+    const mapping = JSON.parse(JSON.stringify(run("SITIOS_BY_PUROK")));
+    assert.deepStrictEqual(mapping, {
+      'Purok 1': ['Sitio Oit'],
+      'Purok 2': ['Sitio Ilong'],
+      'Purok 3': ['Sitio Ilong'],
+      'Purok 4': ['Sitio Ilong'],
+      'Purok 5': [
+        'Sitio Kamanggaan',
+        'Sitio Baliwet',
+        'Sitio Bagang',
+        'Sitio Kakilingan',
+        'Sitio Unwas',
+        'Sitio Payudpod',
+        'Sitio Schoolsite'
+      ]
+    });
+    // Valid Purok + Sitio registration persists canonical Sitio name on resident + portal projection
+    const r1 = await run("registerResident({name:'Oit Resident',address:'Sitio Oit, Purok 1, Sta. Fe',contact:'09171110001',purok:'Purok 1',sitio:'oit',landmark:'Near Creek',familySize:3,vulnerabilityStatus:'none',idType:'Barangay ID'})");
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/sitio'), 'Sitio Oit');
+    assert.strictEqual(fb.getAt('portal/' + r1.token + '/sitio'), 'Sitio Oit');
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/landmark'), 'Near Creek');
+
+    const r5 = await run("registerResident({name:'Kamanggaan Resident',address:'Sitio Kamanggaan, Purok 5, Sta. Fe',contact:'09171110005',purok:'Purok 5',sitio:'kamanggaan',familySize:4,vulnerabilityStatus:'indigent',idType:'PhilSys ID'})");
+    assert.strictEqual(fb.getAt('residents/' + r5.rid + '/sitio'), 'Sitio Kamanggaan');
+
+    // Empty Sitio, missing Sitio, and cross-Purok Sitio mismatch are rejected cleanly on server
+    for (const bad of [
+      { purok: 'Purok 1', sitio: 'Sitio Kamanggaan', code: 'relief/bad-sitio' },
+      { purok: 'Purok 2', sitio: 'Sitio Oit', code: 'relief/bad-sitio' },
+      { purok: 'Purok 5', sitio: 'Main Street', code: 'relief/bad-sitio' },
+      { purok: 'Purok 3', sitio: '', code: 'relief/bad-sitio' },
+      { purok: 'Purok 4', code: 'relief/bad-sitio' },
+      { purok: '', sitio: 'Sitio Oit', code: 'relief/bad-purok' }
+    ]) {
+      ctx.__b = bad; let err = null;
+      const call = Object.prototype.hasOwnProperty.call(bad, 'sitio')
+        ? "registerResident({name:'Bad Sitio',address:'Sta. Fe',contact:'09171119999',purok:__b.purok,sitio:__b.sitio,familySize:1,vulnerabilityStatus:'none',idType:'Barangay ID'})"
+        : "registerResident({name:'Bad Sitio',address:'Sta. Fe',contact:'09171119999',purok:__b.purok,familySize:1,vulnerabilityStatus:'none',idType:'Barangay ID'})";
+      try { await run(call); } catch (e) { err = e; }
+      assert.strictEqual(err && err.code, bad.code, JSON.stringify(bad));
+    }
+
+    // updateResidentPurok requires valid Sitio belonging to target Purok
+    for (const [pk, st] of [['Purok 5', 'Sitio Oit'], ['Purok 5', ''], ['Purok 2', undefined]]) {
+      let badMove = null;
+      ctx.__up = pk; ctx.__us = st;
+      try {
+        await run(st === undefined
+          ? "updateResidentPurok('" + r1.rid + "', __up)"
+          : "updateResidentPurok('" + r1.rid + "', __up, __us)");
+      } catch (e) { badMove = e; }
+      assert.strictEqual(badMove && badMove.code, 'relief/bad-sitio', pk + '/' + st);
+    }
+    await run("updateResidentPurok('" + r1.rid + "','Purok 5','Sitio Baliwet')");
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/purok'), 'Purok 5');
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/sitio'), 'Sitio Baliwet');
+    assert.strictEqual(fb.getAt('portal/' + r1.token + '/sitio'), 'Sitio Baliwet');
+    await run("updateResidentPurok('" + r1.rid + "','Purok 2','Sitio Ilong')");
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/sitio'), 'Sitio Ilong');
+    await run("updateResidentPurok('" + r1.rid + "','Purok 3','Sitio Ilong')");
+    assert.strictEqual(fb.getAt('residents/' + r1.rid + '/sitio'), 'Sitio Ilong');
+
+    // Legacy invalid/unmapped location is flagged for review and preserved untouched
+    fb.getData().residents.r_legacy = {
+      id: 'r_legacy', name: 'Legacy Resident', address: 'Sitio Ilong, Purok 2, Sta. Fe',
+      contact: '09171110099', purok: 'Purok 2', sitio: 'Main Street',
+      familySize: 2, vulnerabilityStatus: 'none', eligible: false, idVerified: false, registeredAt: 1700000000000
+    };
+    ctx.__legacy = fb.getData().residents.r_legacy;
+    const rev = JSON.parse(JSON.stringify(run("locationReviewStatus(__legacy)")));
+    assert.strictEqual(rev.needsReview, true);
+    assert.strictEqual(rev.reason, 'invalid-sitio');
+    assert.strictEqual(rev.rawSitio, 'Main Street');
+    await run("approveResident('r_legacy')");
+    assert.strictEqual(fb.getAt('residents/r_legacy/sitio'), 'Main Street', 'legacy invalid sitio is preserved instead of overwritten');
+
+    // Event targetSitio filtering enforces Sitio membership on claimRelief
+    await run("approveResident('" + r5.rid + "')");
+    fb.getData().inventory = { inv_1: { id: 'inv_1', name: 'Rice', category: 'food', totalQty: 10, remainingQty: 10, unit: 'pack' } };
+    await run("addEvent('Sitio Relief','d','distribution','2026-12-01','','Brgy Hall',{inv_1:{name:'Rice',unit:'pack',qty:1}},'all','Purok 5','Sitio Baliwet')");
+    const evtId = Object.keys(fb.getAt('events'))[0];
+    await run("updateEventStatus('" + evtId + "','ongoing')");
+    const wrongSitio = await run("claimRelief('" + evtId + "','" + r5.rid + "')");
+    assert.strictEqual(wrongSitio.status, 'wrongsitio');
+    await run("updateEvent('" + evtId + "',{title:'Sitio Relief',eventDate:'2026-12-01',location:'Hall',targetGroup:'all',targetPurok:'Purok 5',targetSitio:['Sitio Kamanggaan','Sitio Baliwet']})");
+    const okSitio = await run("claimRelief('" + evtId + "','" + r5.rid + "')");
+    assert.strictEqual(okSitio.status, 'ok');
   });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

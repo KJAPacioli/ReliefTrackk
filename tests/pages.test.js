@@ -138,7 +138,11 @@ const SEED = () => ({
     const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
     await wait(50);
     const set = (id, v) => { p.d.getElementById(id).value = v; };
-    set('rN', 'Juan Dela Cruz'); set('rA', 'Purok 3, Sta. Fe'); set('rC', '12345'); set('rFsize', '3');
+    p.d.getElementById('rPurokSelect').value = 'Purok 3';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rN', 'Juan Dela Cruz'); set('rA', 'Sitio Ilong, Purok 3, Sta. Fe'); set('rC', '12345'); set('rFsize', '3');
     p.d.getElementById('rBtn').click(); assert.ok(/valid mobile/.test(p.d.getElementById('rErr').textContent));
     set('rC', '0912 345 6789'); p.d.getElementById('rBtn').click(); assert.ok(/valid ID/.test(p.d.getElementById('rErr').textContent));
     p.d.querySelector('.id-type-btn').click();
@@ -163,7 +167,11 @@ const SEED = () => ({
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="quickScanIdBtn"'), 'has ID auto-fill scan button');
     assert.ok(p.fb.getAt('residents/' + Object.keys(p.fb.getAt('residents'))[0] + '/selfiePhoto'), 'saves selfiePhoto');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="alertModal"'), 'has custom alert modal');
-    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreetSelect"'), 'has standardized street dropdown');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rSitioSelect"'), 'has standardized sitio dropdown');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('id="rStreet"'), 'preserves separate house no / specific street / landmark field');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('Purok sa Barangay Sta. Fe'), 'uses Purok label');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('Sitio sa Napiling Purok'), 'uses Sitio label');
+    assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('-- Pumili ng Sitio --'), 'uses Sitio placeholder');
     assert.ok(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').includes('+63'), 'has +63 phone prefix');
   });
   const findPage = async (opts) => {
@@ -229,7 +237,14 @@ const SEED = () => ({
   await t('resident-register: registering the same name + number again is refused with a pointer to Find My QR', async () => {
     const { p } = await findPage();
     const set = (id, v) => { p.d.getElementById(id).value = v; };
-    p.d.getElementById('tabReg').click(); set('rN', 'Maria Santos'); set('rA', 'Purok 3, Sta. Fe'); set('rC', '09123456789'); set('rFsize', '2'); p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('tabReg').click();
+    set('rN', 'Maria Santos'); set('rC', '09123456789'); set('rFsize', '2');
+    p.d.getElementById('rPurokSelect').value = 'Purok 3';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rA', 'Sitio Ilong, Purok 3, Sta. Fe');
+    p.d.querySelector('.id-type-btn').click();
     p.d.getElementById('rBtn').click(); await wait(400);
     assert.ok(/already registered/.test(p.d.getElementById('rErr').textContent) && /Find My QR/.test(p.d.getElementById('rErr').textContent), p.d.getElementById('rErr').textContent);
     assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1);
@@ -397,7 +412,11 @@ const SEED = () => ({
     set('rLastName', 'Santos');
     set('rMiddleName', 'A');
     p.d.getElementById('rMiddleName').dispatchEvent(new p.w.Event('input'));
-    set('rA', 'Purok 1, Barangay Sta. Fe, San Marcelino, Zambales');
+    p.d.getElementById('rPurokSelect').value = 'Purok 2';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rA', 'Sitio Ilong, Purok 2, Barangay Sta. Fe, San Marcelino, Zambales');
     set('rC', '09123456789');
     p.d.querySelector('.id-type-btn').click();
     p.d.getElementById('rBtn').click();
@@ -411,7 +430,7 @@ const SEED = () => ({
     assert.ok(/Barangay Sta\. Fe/.test(p.d.getElementById('rErr').textContent));
 
     // 3. Valid Sta. Fe address succeeds
-    set('rA', 'Purok 2, Barangay Sta. Fe, San Marcelino, Zambales');
+    set('rA', 'Sitio Ilong, Purok 2, Barangay Sta. Fe, San Marcelino, Zambales');
     p.d.getElementById('rBtn').click();
     await wait(500);
     assert.strictEqual(Object.keys(p.fb.getAt('residents')).length, 1);
@@ -429,7 +448,7 @@ const SEED = () => ({
             idType: 'Philippine National ID',
             firstName: 'JUAN', middleName: 'A.', lastName: 'DELA CRUZ', suffix: 'JR',
             dateOfBirth: '01/15/1980', sexAtBirth: 'M', civilStatus: 'married',
-            purok: 'Zone 3', streetOrLandmark: 'House 12, Rizal St.', fullAddress: 'House 12, Rizal St., Purok 3, Sta. Fe, San Marcelino, Zambales'
+            purok: 'Zone 3', sitio: 'ilong', landmark: 'House 12, Malapit sa Plaza', fullAddress: 'House 12, Sitio Ilong, Purok 3, Sta. Fe, San Marcelino, Zambales'
           }) }] } }]
         })
       })
@@ -450,7 +469,10 @@ const SEED = () => ({
     assert.strictEqual(outJson.fields.sexAtBirth, 'Male');
     assert.strictEqual(outJson.fields.civilStatus, 'Married');
     assert.strictEqual(outJson.fields.purok, 'Purok 3');
-    assert.strictEqual(outJson.fields.streetOrLandmark, 'House 12, Rizal St.');
+    assert.strictEqual(outJson.fields.sitio, 'Sitio Ilong');
+    assert.strictEqual(outJson.fields.landmark, 'House 12, Malapit sa Plaza');
+    assert.strictEqual(scanMod.normalizeSitio('Purok 1', 'Kamanggaan', ''), '', 'rejects sitio from another purok');
+    assert.strictEqual(scanMod.normalizeSitio('Purok 5', 'Kamanggaan', ''), 'Sitio Kamanggaan');
   });
   await t('resident-register: captures Date of Birth, Sex-at-Birth, Civil Status, split name fields, and validates DOB', async () => {
     const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
@@ -460,7 +482,11 @@ const SEED = () => ({
     p.d.getElementById('rFirstName').dispatchEvent(new p.w.Event('input'));
     set('rDob', '2099-05-05'); p.d.getElementById('rDob').dispatchEvent(new p.w.Event('change'));
     set('rSex', 'Male'); set('rCivilStatus', 'Married');
-    set('rA', 'Purok 2, Barangay Sta. Fe, San Marcelino, Zambales'); set('rC', '09171234567'); set('rFsize', '5');
+    p.d.getElementById('rPurokSelect').value = 'Purok 2';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rA', 'Sitio Ilong, Purok 2, Barangay Sta. Fe, San Marcelino, Zambales'); set('rC', '09171234567'); set('rFsize', '5');
     p.d.querySelector('.id-type-btn').click();
     p.d.getElementById('rBtn').click();
     assert.ok(/wastong petsa ng kapanganakan/.test(p.d.getElementById('rErr').textContent));
@@ -818,25 +844,70 @@ const SEED = () => ({
     f.value = 'Purok 2'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 2/.test(names()) && /Resident 3/.test(names()) && !/Resident 1/.test(names()));
     f.value = 'none'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 4/.test(names()) && !/Resident 1/.test(names())); f.value = 'all'; f.dispatchEvent(new p.w.Event('change')); assert.ok(/Resident 1/.test(names()) && /Resident 4/.test(names()));
   });
-  await t('no outdated purok/sitio option remains anywhere in the pages (registration, events, filters, modals)', async () => {
-    for (const f of ['index.html', 'resident-register.html', 'qr-display.html', 'dashboard.html']) { const h = fs.readFileSync(path.join(OUT, f), 'utf8'); assert.ok(!/Sitio\s+(Baliwet|Cuartel|Pasbul|San Isidro|Santa Fe Proper|Loob|Balinting)|Purok 6|Purok 7/.test(h), f); }
-    for (const f of ['js/firebase.js', 'js/dashboard.js', 'js/resident-register.js', 'js/qr-display.js']) assert.ok(!/Sitio\s+(Baliwet|Cuartel|Pasbul|San Isidro|Santa Fe Proper|Loob|Balinting)|Purok 6/.test(fs.readFileSync(path.join(OUT, f), 'utf8')), f);
+  await t('no placeholder street names or outdated purok options remain; Purok-to-Sitio mapping matches Sta. Fe', async () => {
+    for (const f of ['index.html', 'resident-register.html', 'qr-display.html', 'dashboard.html']) { const h = fs.readFileSync(path.join(OUT, f), 'utf8'); assert.ok(!/Main Street|Main Road|Rizal St|Riverside Road|Central Avenue|Maharlika Street|Acacia Street|Purok 6|Purok 7|rStreetSelect/i.test(h), f); }
+    for (const f of ['js/firebase.js', 'js/dashboard.js', 'js/resident-register.js', 'js/qr-display.js']) assert.ok(!/Main Street|Main Road|Rizal St|Riverside Road|STREETS_BY_PUROK|Purok 6/.test(fs.readFileSync(path.join(OUT, f), 'utf8')), f);
     const reg = new JSDOM(fs.readFileSync(path.join(OUT, 'resident-register.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')).window.document;
     assert.deepStrictEqual([...reg.querySelectorAll('#rPurokSelect option')].map((o) => o.value), ['', 'Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5']);
+    assert.strictEqual(reg.querySelector('#rPurokSelect option').textContent, '-- Pumili ng Purok (1-5) --');
+    assert.strictEqual(reg.querySelector('#rSitioSelect option').textContent, '-- Pumili ng Sitio --');
+    assert.ok(reg.getElementById('rStreet'), 'preserves separate rStreet input');
     const dash = new JSDOM(fs.readFileSync(path.join(OUT, 'dashboard.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')).window.document;
     for (const w of ['evtTargetPuroksWrap', 'evtEditTargetPuroksWrap']) assert.deepStrictEqual([...dash.querySelectorAll('#' + w + ' input')].map((i) => i.value), ['all', 'Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'], w);
+
+    // Registration form dynamically updates #rSitioSelect across all 5 Puroks and clears Sitio on every Purok change
+    const pReg = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    const pSel = pReg.d.getElementById('rPurokSelect'), sSel = pReg.d.getElementById('rSitioSelect');
+    pSel.value = 'Purok 1'; pSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.deepStrictEqual([...sSel.options].map((o) => o.value), ['', 'Sitio Oit']);
+    pSel.value = 'Purok 5'; pSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.deepStrictEqual([...sSel.options].map((o) => o.value), ['', 'Sitio Kamanggaan', 'Sitio Baliwet', 'Sitio Bagang', 'Sitio Kakilingan', 'Sitio Unwas', 'Sitio Payudpod', 'Sitio Schoolsite']);
+    sSel.value = 'Sitio Bagang'; sSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.ok(pReg.d.getElementById('rA').value.includes('Sitio Bagang') && !pReg.d.getElementById('rA').value.includes('Sitio Sitio'), 'no double Sitio prefix');
+    // Switching back to Purok 2 clears Sitio Bagang because it does not belong to Purok 2
+    pSel.value = 'Purok 2'; pSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.strictEqual(sSel.value, '');
+    assert.deepStrictEqual([...sSel.options].map((o) => o.value), ['', 'Sitio Ilong']);
+    // Switching Purok 2 -> Purok 3 -> Purok 4 clears previously selected Sitio even when both map to Sitio Ilong
+    sSel.value = 'Sitio Ilong'; sSel.dispatchEvent(new pReg.w.Event('change'));
+    pSel.value = 'Purok 3'; pSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.strictEqual(sSel.value, '', 'clears Sitio when switching from Purok 2 to Purok 3');
+    assert.deepStrictEqual([...sSel.options].map((o) => o.value), ['', 'Sitio Ilong']);
+    sSel.value = 'Sitio Ilong'; sSel.dispatchEvent(new pReg.w.Event('change'));
+    pSel.value = 'Purok 4'; pSel.dispatchEvent(new pReg.w.Event('change'));
+    assert.strictEqual(sSel.value, '', 'clears Sitio when switching from Purok 3 to Purok 4');
+    assert.deepStrictEqual([...sSel.options].map((o) => o.value), ['', 'Sitio Ilong']);
+
+    // Submitting without selecting a Sitio fails client-side validation and writes nothing
+    pReg.d.getElementById('rFirstName').value = 'Juan';
+    pReg.d.getElementById('rLastName').value = 'Dela Cruz';
+    pReg.d.getElementById('rFirstName').dispatchEvent(new pReg.w.Event('input'));
+    pReg.d.getElementById('rDob').value = '1990-01-01';
+    pReg.d.getElementById('rSex').value = 'Male';
+    pReg.d.getElementById('rCivilStatus').value = 'Single';
+    pReg.d.getElementById('rC').value = '09171234567';
+    pReg.d.querySelector('.id-type-btn').click();
+    pReg.d.getElementById('rBtn').click();
+    assert.ok(/wastong Sitio/.test(pReg.d.getElementById('rErr').textContent), pReg.d.getElementById('rErr').textContent);
+    assert.strictEqual(pReg.fb.getAt('residents'), null);
   });
   await t('purok counts follow changes: staff changes a household\'s purok, a new resident registers, one is deleted', async () => {
-    const seed = baseSeed(resMap([mkRes(1, { purok: 'Purok 1', qrToken: 'a'.repeat(32) }), mkRes(2, { purok: 'Purok 1' })])); seed.portal = { ['a'.repeat(32)]: { name: 'Resident 1', purok: 'Purok 1' } };
+    const seed = baseSeed(resMap([mkRes(1, { purok: 'Purok 1', sitio: 'Sitio Oit', qrToken: 'a'.repeat(32) }), mkRes(2, { purok: 'Purok 1', sitio: 'Sitio Oit' })])); seed.portal = { ['a'.repeat(32)]: { name: 'Resident 1', purok: 'Purok 1', sitio: 'Sitio Oit' } };
     const p = await adminPage(seed); await wait(300);
     const countOf = (page, name) => { const tr = [...page.d.querySelectorAll('#purokTbody tr')].find((x) => x.children[0].textContent.trim() === name); return tr ? tr.children[1].textContent.trim() : null; };
     assert.strictEqual(countOf(p, 'Purok 1'), '2'); p.d.querySelector('.nl[data-section="residents"]').click();
     p.d.querySelector('[data-act="purok"][data-id="' + RID(1) + '"]').click(); assert.ok(p.d.getElementById('purokModal').classList.contains('open'));
     assert.deepStrictEqual([...p.d.querySelectorAll('#purokSelect option')].map((o) => o.value), Array.from(p.w.PUROK_OPTIONS));
-    p.d.getElementById('purokSelect').value = 'Purok 4'; p.d.getElementById('purokSave').click(); await wait(400);
-    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/purok'), 'Purok 4'); assert.strictEqual(p.fb.getAt('portal/' + 'a'.repeat(32) + '/purok'), 'Purok 4');
+    p.d.getElementById('purokSelect').value = 'Purok 4';
+    p.d.getElementById('purokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('sitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('purokSave').click(); await wait(400);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/purok'), 'Purok 4');
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/sitio'), 'Sitio Ilong');
+    assert.strictEqual(p.fb.getAt('portal/' + 'a'.repeat(32) + '/purok'), 'Purok 4');
     let q = await adminPage(p.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 1'), '1'); assert.strictEqual(countOf(q, 'Purok 4'), '1');
-    await q.w.registerResident({ name: 'Newcomer', address: 'New St', contact: '09111111111', purok: 'Purok 4', familySize: 3, vulnerabilityStatus: 'none', idType: 'PhilSys ID' });
+    await q.w.registerResident({ name: 'Newcomer', address: 'Sitio Ilong, Purok 4', contact: '09111111111', purok: 'Purok 4', sitio: 'Sitio Ilong', familySize: 3, vulnerabilityStatus: 'none', idType: 'PhilSys ID' });
     q = await adminPage(q.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 4'), '2'); assert.strictEqual(q.d.getElementById('purokTotal').textContent, '3');
     await q.w.deleteResident(RID(2)); q = await adminPage(q.fb.getData()); await wait(300); assert.strictEqual(countOf(q, 'Purok 1'), '0'); assert.strictEqual(q.d.getElementById('purokTotal').textContent, '2');
   });
@@ -1024,6 +1095,76 @@ const SEED = () => ({
     assert.ok(rdsZip.includes('RELIEF DISTRIBUTION SHEET (RDS)') && rdsZip.includes('NAME OF BENEFICIARY') && rdsZip.includes('Submitted by: Ana Admin'));
     const hofXlsx = p.w.BarangayReports.downloadBrgyXlsx(p.w.BarangayReports.buildHofXlsxSheets('Purok 3', p.w.BarangayReports.buildHofRows('Purok 3', 'all', {})), 'Barangay-StaFe-Head-of-Families.xlsx');
     assert.ok(Buffer.from(hofXlsx.bytes).toString('utf8').includes('HEAD OF THE FAMILIES (PUROK 3)'));
+    assert.deepStrictEqual(p.errors, []);
+  });
+  await t('dashboard & portal: Sitio filters, population breakdown, modal Purok-Sitio sync, reports Sitio filter, legacy flagging, and QR profile display', async () => {
+    const list = [
+      mkRes(1, { name: 'Ana Oit', purok: 'Purok 1', sitio: 'Sitio Oit', familySize: 2, qrToken: 'a'.repeat(32) }),
+      mkRes(2, { name: 'Ben Kamanggaan', purok: 'Purok 5', sitio: 'Sitio Kamanggaan', familySize: 5, vulnerabilityStatus: 'indigent', eligible: true, idVerified: true }),
+      mkRes(3, { name: 'Clara Bagang', purok: 'Purok 5', sitio: 'Sitio Bagang', familySize: 3, vulnerabilityStatus: 'senior', eligible: true, idVerified: true }),
+      mkRes(4, { name: 'Dan Legacy', purok: 'Purok 2', sitio: 'Main Street', address: 'Main Street, Purok 2', familySize: 2 })
+    ];
+    const seed = baseSeed(resMap(list));
+    seed.portal = { ['a'.repeat(32)]: { name: 'Ana Oit', address: 'Sitio Oit, Purok 1', purok: 'Purok 1', sitio: 'Sitio Oit', familySize: 2, eligible: true, idVerified: true, idPhotoStatus: 'verified', revoked: false } };
+    const p = await openPage('dashboard.html', ['js/report-pdf.js', 'js/xlsx-export.js', 'js/dashboard.js'], { seed: seed, signedIn: { uid: 'uid_admin' } });
+    for (let i = 0; i < 60 && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
+
+    // Dashboard Sitio breakdown renders all Sta. Fe Sitios and flags legacy invalid Sitio for review
+    const sw = p.d.getElementById('sitioSummaryWrap').textContent;
+    assert.ok(sw.includes('Sitio Oit: 1') && sw.includes('Sitio Kamanggaan: 1') && sw.includes('Sitio Bagang: 1'));
+    assert.ok(!p.d.getElementById('purokNotice').hidden && p.d.getElementById('sitioFixBtn'), 'flags legacy invalid Sitio in purokNotice');
+    assert.strictEqual(p.fb.getAt('residents/' + RID(4) + '/sitio'), 'Main Street', 'preserves legacy record without silent mutation');
+
+    // Beneficiaries Purok -> Sitio filter updates options and filters rows + shows review badge
+    p.d.querySelector('.nl[data-section="residents"]').click();
+    assert.ok(p.d.getElementById('resTbody').textContent.includes('[Needs location review]'));
+    const pkFilter = p.d.getElementById('resPurokFilter'), stFilter = p.d.getElementById('resSitioFilter');
+    pkFilter.value = 'Purok 5'; pkFilter.dispatchEvent(new p.w.Event('change'));
+    assert.deepStrictEqual([...stFilter.options].map((o) => o.value), ['all', 'Sitio Kamanggaan', 'Sitio Baliwet', 'Sitio Bagang', 'Sitio Kakilingan', 'Sitio Unwas', 'Sitio Payudpod', 'Sitio Schoolsite', 'none']);
+    stFilter.value = 'Sitio Kamanggaan'; stFilter.dispatchEvent(new p.w.Event('change'));
+    const bodyTxt = p.d.getElementById('resTbody').textContent;
+    assert.ok(bodyTxt.includes('Ben Kamanggaan') && !bodyTxt.includes('Clara Bagang') && !bodyTxt.includes('Ana Oit'));
+
+    // Update Purok & Sitio modal clears Sitio on Purok change, requires Sitio, and saves valid pairs
+    pkFilter.value = 'all'; pkFilter.dispatchEvent(new p.w.Event('change'));
+    stFilter.value = 'all'; stFilter.dispatchEvent(new p.w.Event('change'));
+    p.d.querySelector('[data-act="purok"][data-id="' + RID(1) + '"]').click();
+    const mP = p.d.getElementById('purokSelect'), mS = p.d.getElementById('sitioSelect');
+    assert.deepStrictEqual([...mS.options].map((o) => o.value), ['', 'Sitio Oit']);
+    mP.value = 'Purok 5'; mP.dispatchEvent(new p.w.Event('change'));
+    assert.strictEqual(mS.value, '', 'changing Purok in modal clears Sitio');
+    assert.deepStrictEqual([...mS.options].map((o) => o.value), ['', 'Sitio Kamanggaan', 'Sitio Baliwet', 'Sitio Bagang', 'Sitio Kakilingan', 'Sitio Unwas', 'Sitio Payudpod', 'Sitio Schoolsite']);
+    // Attempting to save without selecting a Sitio triggers validation and preserves Purok 1 / Sitio Oit
+    const alerts = []; p.w.alert = (m) => alerts.push(m);
+    p.d.getElementById('purokSave').click(); await wait(100);
+    assert.ok(alerts.some((a) => /Sitio/.test(a)), 'saving modal without Sitio alerts user');
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/purok'), 'Purok 1');
+    mS.value = 'Sitio Schoolsite'; p.d.getElementById('purokSave').click();
+    await wait(350);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/purok'), 'Purok 5');
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/sitio'), 'Sitio Schoolsite');
+    assert.strictEqual(p.fb.getAt('portal/' + 'a'.repeat(32) + '/sitio'), 'Sitio Schoolsite');
+
+    // Reports HOF Sitio filter updates sheet title without duplicate Sitio prefix & filters rows
+    p.d.querySelector('.nl[data-section="reports"]').click();
+    await wait(200);
+    const hofP = p.d.getElementById('repHofPurokSel'), hofS = p.d.getElementById('repHofSitioSel');
+    hofP.value = 'Purok 5'; hofP.dispatchEvent(new p.w.Event('change'));
+    hofS.value = 'Sitio Bagang'; hofS.dispatchEvent(new p.w.Event('change'));
+    assert.strictEqual(p.d.getElementById('repHofTitle').textContent, 'HEAD OF THE FAMILIES (PUROK 5 - SITIO BAGANG)');
+    assert.ok(p.d.getElementById('repHofTbody').textContent.includes('Bagang') && !p.d.getElementById('repHofTbody').textContent.includes('Kamanggaan'));
+
+    // Resident QR portal shows Sitio cleanly
+    const htmlQ = fs.readFileSync(path.join(OUT, 'qr-display.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+    const dQ = new JSDOM(htmlQ, { url: 'https://relieftrack.test/qr-display.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    const wQ = dQ.window; wQ.sessionStorage.setItem('portalToken', 'a'.repeat(32));
+    wQ.firebase = p.fb.firebase; Object.defineProperty(wQ, 'crypto', { value: require('crypto').webcrypto, configurable: true }); wQ.TextEncoder = TextEncoder;
+    wQ.QRCode = function (el, o) { el.setAttribute('data-qr', o.text); }; wQ.QRCode.CorrectLevel = { H: 1 };
+    wQ.eval(fs.readFileSync(path.join(OUT, 'js/firebase.js'), 'utf8').replace(/^const /gm, 'var '));
+    wQ.eval(fs.readFileSync(path.join(OUT, 'js/qr-display.js'), 'utf8'));
+    await wait(250);
+    assert.strictEqual(wQ.document.getElementById('qPurok').textContent, 'Purok 5');
+    assert.strictEqual(wQ.document.getElementById('qSitio').textContent, 'Sitio Schoolsite');
     assert.deepStrictEqual(p.errors, []);
   });
 

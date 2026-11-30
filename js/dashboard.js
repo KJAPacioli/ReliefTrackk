@@ -33,7 +33,7 @@
     // ── State ────────────────────────────────────────────────
     var allResidents = [], allScanLogs = [], allInventory = [], allAnnouncements = [], allEvents = [], allClaims = {};
     var sessionScans = [], scanning = false, qrScanner = null, scanBusy = false, lastText = '', lastTextAt = 0;
-    var resFilter = 'all', resSearch = '', resPurok = 'all', evtFilter = 'all', currentModalResId = null;
+    var resFilter = 'all', resSearch = '', resPurok = 'all', resSitio = 'all', evtFilter = 'all', currentModalResId = null;
     var activeEventId = sessionStorage.getItem('rtActiveEvent') || '', offClaims = null;
     var dupCounts = {}, evtQtyDraft = {};
     var unsubs = [];
@@ -66,10 +66,12 @@
     }
     function countUp(id, t) {
       var el = $(id); if (!el) return;
+      if (el._iv && el._target === t) return;
+      el._target = t;
       clearInterval(el._iv);
       var c = parseInt(el.textContent, 10) || 0, step = Math.max(1, Math.ceil(Math.abs(t - c) / 20));
-      if (c === t) return;
-      el._iv = setInterval(function () { c = c < t ? Math.min(c + step, t) : Math.max(c - step, t); el.textContent = c; if (c === t) clearInterval(el._iv); }, 25);
+      if (c === t) { el._iv = null; return; }
+      el._iv = setInterval(function () { c = c < t ? Math.min(c + step, t) : Math.max(c - step, t); el.textContent = c; if (c === t) { clearInterval(el._iv); el._iv = null; } }, 25);
     }
     function activeEvent() { return allEvents.find(function (e) { return e.id === activeEventId; }) || null; }
     function errText(e) {
@@ -83,6 +85,7 @@
       if (c === 'relief/already-imported') return 'The legacy import was already done.';
       if (c === 'relief/claim-exists') return 'A claim exists for this reservation, so it was not released.';
       if (c === 'relief/bad-purok')  return 'Choose a valid purok (Purok 1 to 5).';
+      if (c === 'relief/bad-sitio')  return 'Choose a valid Sitio for the selected Purok.';
       if (c === 'relief/bad-event')  return 'Please check the event title, date and time.';
       if (c === 'relief/missing-event' || c === 'relief/missing-resident') return 'That record no longer exists.';
       if (/permission/i.test(c + ' ' + m)) return 'You do not have permission for this action.';
@@ -229,15 +232,38 @@
       $('purokTotal').textContent = c.total; $('purokMembers').textContent = c.totalMembers;
       if (!c.total) { tb.innerHTML = '<tr class="es"><td colspan="4">No residents registered yet.</td></tr>'; return; }
       var bad = c.rows.filter(function (r) { return r.purok === 'Unassigned'; })[0], nt = $('purokNotice');
+      var badSitioCount = typeof sitioOf === 'function' ? allResidents.filter(function (r) { return purokOf(r) && !sitioOf(r); }).length : 0;
       if (nt) {
-        nt.hidden = !(bad && bad.residents);
-        if (bad && bad.residents) { nt.innerHTML = bad.residents + (bad.residents === 1 ? ' household has' : ' households have') + ' no valid purok (only Purok 1–5 are allowed). Open Beneficiaries, filter “No valid purok”, and use the <b>Purok</b> button to assign one. <button type="button" id="purokFixBtn">Review now</button>'; var fb = $('purokFixBtn'); if (fb) fb.onclick = function () { resPurok = 'none'; $('resPurokFilter').value = 'none'; showSection('residents'); renderResidents(); }; }
+        var hasNotice = (bad && bad.residents) || badSitioCount > 0;
+        nt.hidden = !hasNotice;
+        if (hasNotice) {
+          var noticeParts = [];
+          if (bad && bad.residents) noticeParts.push(bad.residents + (bad.residents === 1 ? ' household has' : ' households have') + ' no valid purok (only Purok 1–5 are allowed) <button type="button" id="purokFixBtn">Review now</button>');
+          if (badSitioCount > 0) noticeParts.push(badSitioCount + (badSitioCount === 1 ? ' household has' : ' households have') + ' an unmapped or invalid Sitio flagged for review <button type="button" id="sitioFixBtn">Review Sitios</button>');
+          nt.innerHTML = noticeParts.join(' &nbsp;|&nbsp; ');
+          var fb = $('purokFixBtn'); if (fb) fb.onclick = function () { resPurok = 'none'; $('resPurokFilter').value = 'none'; resSitio = populateSitioFilterSelect($('resSitioFilter'), 'none', 'all', 'No valid sitio'); showSection('residents'); renderResidents(); };
+          var sfb = $('sitioFixBtn'); if (sfb) sfb.onclick = function () { resPurok = 'all'; $('resPurokFilter').value = 'all'; resSitio = populateSitioFilterSelect($('resSitioFilter'), 'all', 'none', 'No valid sitio'); showSection('residents'); renderResidents(); };
+        }
       }
       tb.innerHTML = c.rows.filter(function (r) { return r.residents > 0 || PUROK_OPTIONS.indexOf(r.purok) !== -1; }).map(function (r) {
         var pct = Math.round(r.residents / c.total * 100);
         return '<tr><td><strong>' + esc(r.purok === 'Unassigned' ? 'No valid purok' : r.purok) + '</strong></td><td><strong>' + r.residents + '</strong></td><td>' + r.members + '</td>' +
           '<td><div class="purok-bar"><span style="width:' + pct + '%"></span></div><small>' + pct + '%</small></td></tr>';
       }).join('');
+      var sw = $('sitioSummaryWrap');
+      if (sw && typeof countBySitio === 'function') {
+        var cs = countBySitio(allResidents);
+        sw.innerHTML = '<div style="font-weight:800;color:var(--g2);margin-bottom:6px;">Sitio Breakdown by Purok</div>' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;">' +
+          cs.groups.map(function (g) {
+            var lines = g.sitios.map(function (s) {
+              return '<div>' + esc(s.sitio) + ': <strong>' + s.residents + '</strong>' + (s.members ? ' <small style="color:var(--text-muted);">(' + s.members + 'm)</small>' : '') + '</div>';
+            }).join('');
+            if (g.unassigned) lines += '<div style="color:#8a5500;">Needs Review / Unassigned Sitio: <strong>' + g.unassigned + '</strong></div>';
+            return '<div style="background:#fff;border:1px solid #e1eed6;border-radius:8px;padding:7px 10px;"><div style="font-weight:800;color:var(--g3);margin-bottom:3px;">' + esc(g.purok) + '</div>' + lines + '</div>';
+          }).join('') +
+          '</div>';
+      }
     }
     $('pendingApprovalAlert').addEventListener('click', function () { showSection('pending-verifications'); });
 
@@ -301,8 +327,33 @@
     }
 
     // ═══ RESIDENTS ═══
+    function sitioListForFilter(purokVal) {
+      if (purokVal === 'none') return [];
+      if (!purokVal || purokVal === 'all') return typeof allSitioOptions === 'function' ? allSitioOptions() : [];
+      return typeof sitiosForPurok === 'function' ? sitiosForPurok(purokVal) : [];
+    }
+    function populateSitioFilterSelect(el, purokVal, currentVal, noneLabel) {
+      if (!el) return 'all';
+      var list = sitioListForFilter(purokVal);
+      var html = '<option value="all">All Sitios</option>' +
+        list.map(function (st) { return '<option value="' + esc(st) + '">' + esc(st) + '</option>'; }).join('') +
+        '<option value="none">' + esc(noneLabel || 'No valid sitio') + '</option>';
+      el.innerHTML = html;
+      var validVals = ['all', 'none'].concat(list);
+      var nextVal = validVals.indexOf(currentVal) !== -1 ? currentVal : 'all';
+      el.value = nextVal;
+      return nextVal;
+    }
     $('resSearch').addEventListener('input', function (e) { resSearch = e.target.value.toLowerCase(); renderResidents(); });
-    $('resPurokFilter').addEventListener('change', function (e) { resPurok = e.target.value; renderResidents(); });
+    $('resPurokFilter').addEventListener('change', function (e) {
+      resPurok = e.target.value;
+      resSitio = populateSitioFilterSelect($('resSitioFilter'), resPurok, resSitio, 'No valid sitio');
+      renderResidents();
+    });
+    if ($('resSitioFilter')) {
+      populateSitioFilterSelect($('resSitioFilter'), resPurok, resSitio, 'No valid sitio');
+      $('resSitioFilter').addEventListener('change', function (e) { resSitio = e.target.value; renderResidents(); });
+    }
     var filterMap = { filterAll: 'all', filterPend: 'pending', filterDist: 'distributed', filterElig: 'eligible', filterInelig: 'ineligible', filterNoId: 'noid', filterIndig: 'indigent', filterPWD: 'pwd', filterSenior: 'senior' };
     Object.keys(filterMap).forEach(function (id) {
       var btn = $(id); if (!btn) return;
@@ -314,11 +365,21 @@
     });
     function actBtn(act, id, label, style, cls) { return '<button class="tbn' + (cls ? ' ' + cls : '') + '"' + (style ? ' style="' + style + '"' : '') + ' data-act="' + act + '" data-id="' + esc(id) + '">' + label + '</button>'; }
 
+    function fmtSitioLabel(s) {
+      var v = String(s || '').trim();
+      if (!v) return '';
+      return /^sitio\s+/i.test(v) ? v : ('Sitio ' + v);
+    }
     function residentAddrLine(r) {
       var addr = r.address ? esc(r.address) : '';
       var pur = r.purok ? esc(r.purok) : '';
-      if (addr && pur && addr.toLowerCase().indexOf(pur.toLowerCase()) === -1) return pur + ' · ' + addr;
-      return addr || pur || '—';
+      var sit = (typeof sitioOf === 'function' ? sitioOf(r) : '') || (r.sitio ? String(r.sitio).trim() : '');
+      var sitLabel = fmtSitioLabel(sit);
+      var prefix = [];
+      if (pur && (!addr || addr.toLowerCase().indexOf(pur.toLowerCase()) === -1)) prefix.push(pur);
+      if (sitLabel && (!addr || addr.toLowerCase().indexOf(sitLabel.replace(/^sitio\s+/i, '').toLowerCase()) === -1)) prefix.push(esc(sitLabel));
+      if (addr && prefix.length) return prefix.join(' · ') + ' · ' + addr;
+      return addr || prefix.join(' · ') || '—';
     }
     function photoThumbsHtml(r, w, h) {
       var out = [];
@@ -401,8 +462,10 @@
       if (resFilter === 'noid')        list = list.filter(function (r) { return !r.idVerified; });
       if (resFilter === 'indigent' || resFilter === 'pwd' || resFilter === 'senior') list = list.filter(function (r) { return r.vulnerabilityStatus === resFilter; });
       if (resPurok !== 'all') list = list.filter(function (r) { return resPurok === 'none' ? !purokOf(r) : purokOf(r) === resPurok; });
+      if (resSitio !== 'all') list = list.filter(function (r) { var s = typeof sitioOf === 'function' ? sitioOf(r) : ''; return resSitio === 'none' ? !s : s === resSitio; });
       if (resSearch) list = list.filter(function (r) {
-        return [r.name, r.address, r.purok, r.contact].some(function (v) { return String(v || '').toLowerCase().indexOf(resSearch) !== -1; });
+        var s = typeof sitioOf === 'function' ? sitioOf(r) : (r.sitio || '');
+        return [r.name, r.address, r.purok, r.sitio, s, r.contact].some(function (v) { return String(v || '').toLowerCase().indexOf(resSearch) !== -1; });
       });
       badge.textContent = list.length + ' total';
       if (!list.length) { tbody.innerHTML = '<tr class="es"><td colspan="10">No residents found.</td></tr>'; return; }
@@ -436,7 +499,11 @@
         if (r.sexAtBirth) demoParts.push(r.sexAtBirth === 'Male' ? 'M' : r.sexAtBirth === 'Female' ? 'F' : r.sexAtBirth);
         if (r.civilStatus) demoParts.push(r.civilStatus);
         var demoLine = demoParts.length ? esc(demoParts.join(' · ')) : 'Demographics not set';
-        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + '<br/><span style="font-size:.66rem;color:var(--text-muted);display:inline-block;max-width:240px;line-height:1.35;">' + residentAddrLine(r) + '</span><br/><span style="font-size:.63rem;color:#4a6a35;">' + demoLine + '</span></td>' +
+        var locRev = typeof locationReviewStatus === 'function' ? locationReviewStatus(r) : null;
+        var locFlag = (locRev && locRev.needsReview)
+          ? '<span class="ba bpd" style="background:#fff3cd;color:#8a5500;margin-left:4px;" title="' + esc(locRev.rawSitio ? 'Legacy location: ' + (locRev.rawPurok || '-') + ' / ' + locRev.rawSitio : 'Location requires Sitio assignment') + '">[Needs location review]</span>'
+          : '';
+        return '<tr><td>' + (i + 1) + '</td><td><strong>' + esc(r.name) + '</strong>' + dup + locFlag + '<br/><span style="font-size:.66rem;color:var(--text-muted);display:inline-block;max-width:240px;line-height:1.35;">' + residentAddrLine(r) + '</span><br/><span style="font-size:.63rem;color:#4a6a35;">' + demoLine + '</span></td>' +
           '<td style="text-align:center;">' + (r.familySize || 1) + '</td><td>' + vst + '</td><td>' + idCell + '</td><td>' + eligCell + '</td><td>' + statusBadge + '</td>' +
           '<td>' + esc(r.contact || '—') + '</td><td>' + fmtDate(r.registeredAt) + '</td><td style="white-space:nowrap;">' + btns + '</td></tr>';
       }).join('');
@@ -498,12 +565,35 @@
       });
     }
 
-    // ── Change purok modal ───────────────────────────────────
+    // ── Change purok and sitio modal ──────────────────────────
     var purokEditId = null;
+    function populateModalSitioSelect(purokVal, selectedSitio) {
+      var sSel = $('sitioSelect'); if (!sSel) return;
+      var list = (typeof sitiosForPurok === 'function' ? sitiosForPurok(purokVal) : []) || [];
+      sSel.innerHTML = '<option value="">-- Pumili ng Sitio --</option>' + list.map(function (st) {
+        return '<option value="' + esc(st) + '">' + esc(st) + '</option>';
+      }).join('');
+      var matched = (selectedSitio && typeof canonicalSitio === 'function')
+        ? canonicalSitio(purokVal, selectedSitio)
+        : (selectedSitio && list.indexOf(selectedSitio) !== -1 ? selectedSitio : '');
+      sSel.value = matched || '';
+    }
+    if ($('purokSelect')) {
+      $('purokSelect').addEventListener('change', function () {
+        populateModalSitioSelect(this.value, '');
+      });
+    }
     $('purokCancel').addEventListener('click', function () { $('purokModal').classList.remove('open'); purokEditId = null; });
     $('purokSave').addEventListener('click', function () {
       var id = purokEditId; if (!id) return; var v = $('purokSelect').value;
-      run('Saving...', function () { return updateResidentPurok(id, v); }, function () { $('purokModal').classList.remove('open'); purokEditId = null; });
+      var st = $('sitioSelect') ? $('sitioSelect').value : '';
+      if (!v || PUROK_OPTIONS.indexOf(v) === -1) {
+        return alert('Please select a valid Purok (Purok 1 to Purok 5).');
+      }
+      if (!st || (typeof isSitioInPurok === 'function' && !isSitioInPurok(v, st))) {
+        return alert('Please select a valid Sitio belonging to ' + v + '.');
+      }
+      run('Saving...', function () { return updateResidentPurok(id, v, st); }, function () { $('purokModal').classList.remove('open'); purokEditId = null; });
     });
 
     // ── Edit demographics & split name modal ─────────────────
@@ -551,6 +641,7 @@
         case 'noid':      return { type: 'err', html: '🪪 <strong>' + n + '</strong>’s ID is not verified yet. Verification is required.', text: 'ID not verified.' };
         case 'wronggroup':return { type: 'err', html: '[Target Beneficiary Mismatch] <strong>' + n + '</strong> belongs to category <em>' + esc(res.resident.vulnerabilityStatus || 'regular') + '</em>, but this event is designated specifically for <strong>' + esc(res.event.targetGroup) + '</strong>.', text: 'Beneficiary group mismatch.' };
         case 'wrongpurok': return { type: 'err', html: '[Purok Mismatch] <strong>' + n + '</strong> is from <em>' + esc(res.resident.purok || res.resident.address) + '</em>, but this event is designated for <strong>' + esc(res.event.targetPurok) + '</strong>.', text: 'Purok mismatch.' };
+        case 'wrongsitio': return { type: 'err', html: '[Sitio Mismatch] <strong>' + n + '</strong> is from Sitio <em>' + esc((typeof sitioOf === 'function' ? sitioOf(res.resident) : '') || res.resident.sitio || 'Unspecified') + '</em>, but this event is designated for <strong>' + esc(res.event.targetSitio) + '</strong>.', text: 'Sitio mismatch.' };
         case 'stock':     return { type: 'err', html: '📦 Not enough stock of <strong>' + esc(res.item ? res.item.name : 'an item') + '</strong>. Nothing was recorded.', text: 'Not enough stock. Nothing was recorded.' };
         case 'eventclosed': return { type: 'err', html: '⏸ The event “' + ev + '” is not ongoing. Start it in Events first.', text: 'Event is not ongoing.' };
         case 'noevent':   return { type: 'err', html: '⚠️ Select a distribution event first.', text: 'Select a distribution event first.' };
@@ -597,16 +688,24 @@
       if (act === 'del') { if (!confirm('Delete this resident? This cannot be undone.')) return; return run('Deleting...', function () { return deleteResident(id); }); }
       if (act === 'purok') {
         var pr = allResidents.find(function (x) { return x.id === id; }); if (!pr) return;
-        purokEditId = id; $('purokModalSub').textContent = pr.name + ' — currently ' + (purokOf(pr) || (pr.purok ? pr.purok + ' (not a valid purok)' : 'not set'));
+        purokEditId = id;
+        var curPk = purokOf(pr), curSt = typeof sitioOf === 'function' ? sitioOf(pr) : '';
+        var locSt = typeof locationReviewStatus === 'function' ? locationReviewStatus(pr) : null;
+        var curLoc = curPk
+          ? (curSt ? curPk + ' - ' + fmtSitioLabel(curSt) : curPk + (locSt && locSt.rawSitio ? ' - [Invalid Sitio: ' + locSt.rawSitio + ']' : ' - [Sitio not set]'))
+          : (pr.purok ? pr.purok + ' (not a valid purok)' : 'not set');
+        $('purokModalSub').textContent = pr.name + ' — currently ' + curLoc;
         var sel = $('purokSelect'); sel.innerHTML = PUROK_OPTIONS.map(function (o) { return '<option value="' + esc(o) + '">' + esc(o) + '</option>'; }).join('');
-        if (PUROK_OPTIONS.indexOf(purokOf(pr)) !== -1) sel.value = purokOf(pr);
+        if (PUROK_OPTIONS.indexOf(curPk) !== -1) sel.value = curPk;
+        populateModalSitioSelect(sel.value || PUROK_OPTIONS[0], curSt);
         $('purokModal').classList.add('open'); return;
       }
       if (act === 'editDemo') {
         var dr = allResidents.find(function (x) { return x.id === id; }); if (!dr) return;
         demoEditId = id;
         var sp = typeof splitResidentName === 'function' ? splitResidentName(dr) : { lastName: '', firstName: '', middleName: '', suffix: '' };
-        $('demoModalSub').textContent = dr.name + ' (' + (purokOf(dr) || 'No valid purok') + ')';
+        var demoSt = typeof sitioOf === 'function' ? sitioOf(dr) : '';
+        $('demoModalSub').textContent = dr.name + ' (' + (purokOf(dr) || 'No valid purok') + (demoSt ? ' · ' + fmtSitioLabel(demoSt) : '') + ')';
         $('demoLastName').value = sp.lastName || '';
         $('demoFirstName').value = sp.firstName || '';
         $('demoMiddleName').value = sp.middleName || '';
@@ -1025,10 +1124,63 @@
       if (P.all) P.all.checked = P.opts.every(function (c) { return c.checked; });
       updateChecklistHidden(wrapId, allVal, inputId);
     }
+    function sitiosForTargetPurok(targetP) {
+      var pks = (!targetP || targetP === 'all') ? PUROK_OPTIONS : String(targetP).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      var out = [], seen = {};
+      pks.forEach(function (pk) {
+        (typeof sitiosForPurok === 'function' ? sitiosForPurok(pk) : []).forEach(function (st) {
+          if (!seen[st]) { seen[st] = true; out.push(st); }
+        });
+      });
+      return out;
+    }
+    function renderTargetSitioChecklist(wrapId, inputId, purokInputId, storedSitios) {
+      var wrap = $(wrapId), inp = $(inputId), pInp = $(purokInputId);
+      if (!wrap || !inp || !pInp) return;
+      var available = sitiosForTargetPurok(pInp.value);
+      var storedVal = storedSitios !== undefined ? storedSitios : inp.value;
+      var list = String(storedVal || 'all').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      var isAll = !list.length || list.indexOf('all') !== -1;
+      if (!available.length) {
+        wrap.innerHTML = '<span style="font-size:.72rem;color:var(--text-muted);font-style:italic;">Select at least one Target Purok first.</span>';
+        inp.value = 'all';
+        return;
+      }
+      var allHtml = '<label style="display:inline-flex;align-items:center;gap:5px;font-size:.76rem;cursor:pointer;font-weight:700;color:var(--g3);"><input type="checkbox" value="all"' + (isAll ? ' checked' : '') + '/> [All] All Sitios</label>';
+      var itemsHtml = available.map(function (st) {
+        var base = st.replace(/^sitio\s+/i, '').toLowerCase();
+        var chk = isAll || list.some(function (x) { return x.toLowerCase() === st.toLowerCase() || x.replace(/^sitio\s+/i, '').trim().toLowerCase() === base; });
+        return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:.75rem;cursor:pointer;"><input type="checkbox" value="' + esc(st) + '"' + (chk ? ' checked' : '') + '/> ' + esc(st) + '</label>';
+      }).join('');
+      wrap.innerHTML = allHtml + itemsHtml;
+      var allCb = wrap.querySelector('input[value="all"]'), optCbs = Array.prototype.slice.call(wrap.querySelectorAll('input:not([value="all"])'));
+      if (allCb) allCb.checked = optCbs.length > 0 && optCbs.every(function (c) { return c.checked; });
+      updateChecklistHidden(wrapId, 'all', inputId);
+    }
+    function bindTargetSitioChecklist(wrapId, inputId, purokWrapId, purokInputId) {
+      var wrap = $(wrapId), pWrap = $(purokWrapId);
+      if (wrap) {
+        wrap.addEventListener('change', function (e) {
+          if (!e.target || e.target.type !== 'checkbox') return;
+          var P = checklistParts(wrapId, 'all'); if (!P) return;
+          if (e.target.value === 'all') P.opts.forEach(function (c) { c.checked = P.all.checked; });
+          else if (P.all) P.all.checked = P.opts.length > 0 && P.opts.every(function (c) { return c.checked; });
+          updateChecklistHidden(wrapId, 'all', inputId);
+        });
+      }
+      if (pWrap) {
+        pWrap.addEventListener('change', function () {
+          renderTargetSitioChecklist(wrapId, inputId, purokInputId);
+        });
+      }
+      renderTargetSitioChecklist(wrapId, inputId, purokInputId, 'all');
+    }
     syncChecklist('evtTargetGroupsWrap', 'all', 'evtTargetGroup');
     syncChecklist('evtTargetPuroksWrap', 'all', 'evtTargetPurok');
     syncChecklist('evtEditTargetGroupsWrap', 'all', 'evtEditTargetGroup');
     syncChecklist('evtEditTargetPuroksWrap', 'all', 'evtEditTargetPurok');
+    bindTargetSitioChecklist('evtTargetSitiosWrap', 'evtTargetSitio', 'evtTargetPuroksWrap', 'evtTargetPurok');
+    bindTargetSitioChecklist('evtEditTargetSitiosWrap', 'evtEditTargetSitio', 'evtEditTargetPuroksWrap', 'evtEditTargetPurok');
 
     function resetChecklist(wrapId, allVal, inputId) { setChecklist(wrapId, allVal, inputId, 'all'); }
 
@@ -1036,8 +1188,9 @@
       var title = $('evtTitle').value.trim(), cat = $('evtCat').value, date = $('evtDate').value;
       var targetG = $('evtTargetGroup') ? $('evtTargetGroup').value : 'all';
       var targetP = $('evtTargetPurok') ? $('evtTargetPurok').value : 'all';
+      var targetS = $('evtTargetSitio') ? $('evtTargetSitio').value : 'all';
       if (!title || !date) return alert('Please fill in at least the Event Title and Date.');
-      if (!targetG || !targetP) return alert('Select at least one target beneficiary group and one purok (or tick All).');
+      if (!targetG || !targetP || !targetS) return alert('Select at least one target beneficiary group, purok, and sitio (or tick All).');
       var items = null;
       if (cat === 'distribution') {
         items = {};
@@ -1048,11 +1201,12 @@
         if (!Object.keys(items).length) return alert('Enter a quantity (1 or more) for at least one item.');
       }
       run('Posting event...', function () {
-        return addEvent(title, $('evtDesc').value, cat, date, $('evtTime').value, $('evtLocation').value, items, targetG, targetP);
+        return addEvent(title, $('evtDesc').value, cat, date, $('evtTime').value, $('evtLocation').value, items, targetG, targetP, targetS);
       }, function () {
         ['evtTitle', 'evtDesc', 'evtLocation', 'evtTime'].forEach(function (id) { $(id).value = ''; });
         resetChecklist('evtTargetGroupsWrap', 'all', 'evtTargetGroup');
         resetChecklist('evtTargetPuroksWrap', 'all', 'evtTargetPurok');
+        renderTargetSitioChecklist('evtTargetSitiosWrap', 'evtTargetSitio', 'evtTargetPurok', 'all');
         evtQtyDraft = {}; renderEvtItemsForm();
       });
     });
@@ -1078,15 +1232,17 @@
       $('evtEditLoc').value = e.location || ''; $('evtEditDesc').value = e.description || '';
       setChecklist('evtEditTargetGroupsWrap', 'all', 'evtEditTargetGroup', e.targetGroup);     // saved targets are shown exactly as stored
       setChecklist('evtEditTargetPuroksWrap', 'all', 'evtEditTargetPurok', e.targetPurok);
+      renderTargetSitioChecklist('evtEditTargetSitiosWrap', 'evtEditTargetSitio', 'evtEditTargetPurok', e.targetSitio || 'all');
       $('evtEditModal').classList.add('open');
     }
     $('evtEditCancel').addEventListener('click', function () { $('evtEditModal').classList.remove('open'); editingEvt = null; });
     $('evtEditSave').addEventListener('click', function () {
       var id = editingEvt; if (!id) return;
       var f = { title: $('evtEditTitle').value, eventDate: $('evtEditDate').value, eventTime: $('evtEditTime').value, location: $('evtEditLoc').value, description: $('evtEditDesc').value,
-        targetGroup: $('evtEditTargetGroup').value, targetPurok: $('evtEditTargetPurok').value };
+        targetGroup: $('evtEditTargetGroup').value, targetPurok: $('evtEditTargetPurok').value,
+        targetSitio: $('evtEditTargetSitio') ? $('evtEditTargetSitio').value : 'all' };
       if (!f.title.trim() || !f.eventDate) return alert('Please fill in at least the Event Title and Date.');
-      if (!f.targetGroup || !f.targetPurok) return alert('Select at least one target beneficiary group and one purok (or tick All).');
+      if (!f.targetGroup || !f.targetPurok || !f.targetSitio) return alert('Select at least one target beneficiary group, purok, and sitio (or tick All).');
       var result = null;
       run('Saving...', function () { return updateEvent(id, f).then(function (r) { result = r; }); }, function () {
         $('evtEditModal').classList.remove('open'); editingEvt = null;
@@ -1119,7 +1275,8 @@
         var items = e.items ? '<div style="font-size:.72rem;color:var(--g3);font-weight:700;margin-bottom:6px;">Per household: ' + Object.keys(e.items).map(function (k) { return esc(e.items[k].name) + ' ×' + e.items[k].qty + ' ' + esc(e.items[k].unit); }).join(', ') + '</div>' : '';
         var tg = fmtTargetGroups(e.targetGroup);
         var tp = fmtTargetPuroks(e.targetPurok);
-        var targetBadge = '<span class="ba" style="background:#eaf2fd;color:#1e40af;font-weight:700;margin-left:6px;">Target: ' + esc(tg) + ' | ' + esc(tp) + '</span>';
+        var ts = (e.targetSitio && e.targetSitio !== 'all') ? (' · Sitio: ' + e.targetSitio.split(',').join(', ')) : '';
+        var targetBadge = '<span class="ba" style="background:#eaf2fd;color:#1e40af;font-weight:700;margin-left:6px;">Target: ' + esc(tg) + ' | ' + esc(tp + ts) + '</span>';
 
         return '<div class="event-card ev-' + esc(e.category) + '"><div class="event-date-box"><div class="event-date-day">' + day + '</div><div class="event-date-month">' + esc(month) + '</div><div class="event-date-time">' + esc(time) + '</div></div>' +
           '<div class="event-body"><div class="event-title">[' + esc(e.category.toUpperCase()) + '] ' + esc(e.title) + targetBadge + '</div>' + (e.description ? '<div class="event-desc">' + esc(e.description) + '</div>' : '') + items +
@@ -1273,9 +1430,17 @@
       if (evId === activeEventId) return cb(allClaims || {});
       getClaims(evId).then(function (m) { cb(m || {}); }).catch(function () { cb({}); });
     }
-    function filterByPurokScope(list, purokScope) {
-      if (!purokScope || purokScope === 'all') return list.slice();
-      return list.filter(function (r) { return purokScope === 'none' ? !purokOf(r) : purokOf(r) === purokScope; });
+    function filterByPurokScope(list, purokScope, sitioScope) {
+      var out = (!purokScope || purokScope === 'all')
+        ? list.slice()
+        : list.filter(function (r) { return purokScope === 'none' ? !purokOf(r) : purokOf(r) === purokScope; });
+      if (sitioScope && sitioScope !== 'all') {
+        out = out.filter(function (r) {
+          var st = typeof sitioOf === 'function' ? sitioOf(r) : (r.sitio || '');
+          return sitioScope === 'none' ? !st : st === sitioScope;
+        });
+      }
+      return out;
     }
     function printBrgySheet(html) {
       var host = $('repPrintSheet');
@@ -1301,8 +1466,8 @@
       });
     }
 
-    function computeDemographicsData(purokScope, claimsMap, eligFilter) {
-      var list = filterByPurokScope(allResidents, purokScope);
+    function computeDemographicsData(purokScope, claimsMap, eligFilter, sitioScope) {
+      var list = filterByPurokScope(allResidents, purokScope, sitioScope);
       var claims = claimsMap || {};
       var ageMap = {};
       var ageOrder = (typeof AGE_BRACKETS !== 'undefined' ? AGE_BRACKETS : [
@@ -1353,17 +1518,19 @@
       if (!ageTb || !eligTb || !sexTb) return;
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var stScope = ($('repDemoSitioSel') && $('repDemoSitioSel').value) || 'all';
       var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
       var tk = ++repDemoToken;
       loadClaimsForRepEvent(evId, function (claimsMap) {
         if (tk !== repDemoToken) return;
-        var d = computeDemographicsData(pkScope, claimsMap, catFilter);
+        var d = computeDemographicsData(pkScope, claimsMap, catFilter, stScope);
         if ($('repDemoTotalBadge')) $('repDemoTotalBadge').textContent = d.total + ' households';
         if ($('repAgeSummaryBadge')) $('repAgeSummaryBadge').textContent = d.specifiedDobCount + ' / ' + d.total + ' with birthdate';
         if ($('repSexSummaryBadge')) $('repSexSummaryBadge').textContent = d.sexRows[0].total + ' M / ' + d.sexRows[1].total + ' F';
         if ($('repDemoScopeLine')) {
           var demoEv = allEvents.find(function (e) { return e.id === evId; });
           var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'No valid purok' : pkScope);
+          if (stScope && stScope !== 'all') scopeTxt += ' · ' + (stScope === 'none' ? 'No valid sitio' : fmtSitioLabel(stScope));
           $('repDemoScopeLine').textContent = 'Event: ' + (demoEv ? demoEv.title : 'All Events') + ' | Scope: ' + scopeTxt + ' | Total: ' + d.total + ' households | Excel file: Barangay-StaFe-Demographics-Report.xlsx';
         }
 
@@ -1383,8 +1550,9 @@
           rosterTb.innerHTML = d.roster.length ? d.roster.map(function (r, idx) {
             var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
             var st = claimsMap[r.id] ? 'Claimed' : (r.revoked ? 'Revoked' : (r.eligible ? 'Eligible' : 'Pending'));
-            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(purokOf(r) || 'Unassigned') + '</td><td>' + (age !== null ? age : '—') + '</td><td>' + shortSex(r.sexAtBirth) + '</td><td>' + esc(VSTATUS[r.vulnerabilityStatus] || 'General') + '</td><td>' + (r.idVerified ? 'Yes' : 'No') + '</td><td>' + esc(st) + '</td></tr>';
-          }).join('') : '<tr class="es"><td colspan="8">No matching households for this category filter.</td></tr>';
+            var sit = typeof sitioOf === 'function' ? sitioOf(r) : (r.sitio || '');
+            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(purokOf(r) || 'Unassigned') + '</td><td>' + esc(sit || '—') + '</td><td>' + (age !== null ? age : '—') + '</td><td>' + shortSex(r.sexAtBirth) + '</td><td>' + esc(VSTATUS[r.vulnerabilityStatus] || 'General') + '</td><td>' + (r.idVerified ? 'Yes' : 'No') + '</td><td>' + esc(st) + '</td></tr>';
+          }).join('') : '<tr class="es"><td colspan="9">No matching households for this category filter.</td></tr>';
         }
 
         var sumSex = d.sexRows.reduce(function (a, x) { a.t += x.total; a.e += x.eligible; a.v += x.verified; a.c += x.claimed; return a; }, { t: 0, e: 0, v: 0, c: 0 });
@@ -1497,8 +1665,8 @@
       });
     }
 
-    function buildHofRows(purokScope, statusMode, claimsMap) {
-      var list = filterByPurokScope(allResidents, purokScope);
+    function buildHofRows(purokScope, statusMode, claimsMap, sitioScope) {
+      var list = filterByPurokScope(allResidents, purokScope, sitioScope);
       if (statusMode === 'eligible') list = list.filter(function (r) { return r.eligible && !r.revoked; });
       else if (statusMode === 'claimed') list = list.filter(function (r) { return !!(claimsMap && claimsMap[r.id]); });
 
@@ -1525,16 +1693,24 @@
     }
 
     var repHofToken = 0;
+    function hofScopeTitleText(pkScope, stScope) {
+      var base = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED PUROK' : pkScope.toUpperCase());
+      if (stScope && stScope !== 'all') {
+        base += ' - ' + (stScope === 'none' ? 'UNASSIGNED SITIO' : fmtSitioLabel(stScope).toUpperCase());
+      }
+      return base;
+    }
     function renderHofReport() {
       var tbody = $('repHofTbody'), titleEl = $('repHofTitle'), badge = $('repHofCountBadge');
       if (!tbody) return;
       var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stScope = ($('repHofSitioSel') && $('repHofSitioSel').value) || 'all';
+      var scopeTxt = hofScopeTitleText(pkScope, stScope);
       var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
-      var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED PUROK' : pkScope.toUpperCase());
       if (titleEl) titleEl.textContent = 'HEAD OF THE FAMILIES (' + scopeTxt + ')';
 
       var renderWith = function (claimsMap) {
-        var rows = buildHofRows(pkScope, stMode, claimsMap);
+        var rows = buildHofRows(pkScope, stMode, claimsMap, stScope);
         if (badge) badge.textContent = rows.length + (rows.length === 1 ? ' head' : ' heads');
         tbody.innerHTML = rows.length ? rows.map(function (r, i) {
           return '<tr><td style="text-align:center;">' + (i + 1) + '</td><td><strong>' + esc(r.lastName) + '</strong></td><td>' + esc(r.firstName) + '</td><td>' + esc(r.middleName) + '</td><td>' + esc(r.suffix) + '</td>' +
@@ -1547,9 +1723,14 @@
       loadClaimsForRepEvent(evId, function (m) { if (tk === repHofToken) renderWith(m); });
     }
 
-    function buildDemographicsPdfModel(purokScope, claimsMap, catFilter) {
-      var d = computeDemographicsData(purokScope, claimsMap, catFilter);
-      var scopeLbl = purokScope === 'all' ? 'All Puroks (1-5)' : (purokScope === 'none' ? 'Unassigned Purok' : purokScope);
+    function locationScopeLabel(purokScope, sitioScope) {
+      var lbl = purokScope === 'all' ? 'All Puroks (1-5)' : (purokScope === 'none' ? 'Unassigned Purok' : purokScope);
+      if (sitioScope && sitioScope !== 'all') lbl += ' - ' + (sitioScope === 'none' ? 'Unassigned Sitio' : fmtSitioLabel(sitioScope));
+      return lbl;
+    }
+    function buildDemographicsPdfModel(purokScope, claimsMap, catFilter, sitioScope) {
+      var d = computeDemographicsData(purokScope, claimsMap, catFilter, sitioScope);
+      var scopeLbl = locationScopeLabel(purokScope, sitioScope);
       return {
         title: 'Barangay Sta. Fe Demographic & Eligibility Report',
         subtitle: 'Scope: ' + scopeLbl,
@@ -1630,8 +1811,10 @@
       };
     }
 
-    function buildHofPdfModel(purokScope, rows) {
-      var scopeTxt = purokScope === 'all' ? 'ALL PUROKS' : (purokScope === 'none' ? 'UNASSIGNED' : purokScope.toUpperCase());
+    function buildHofPdfModel(purokScope, rows, sitioScope) {
+      var scopeTxt = (sitioScope && sitioScope !== 'all')
+        ? hofScopeTitleText(purokScope, sitioScope)
+        : (purokScope === 'all' ? 'ALL PUROKS' : (purokScope === 'none' ? 'UNASSIGNED' : purokScope.toUpperCase()));
       return {
         title: 'HEAD OF THE FAMILIES (' + scopeTxt + ')',
         subtitle: 'Barangay Sta. Fe, San Marcelino, Zambales',
@@ -1651,19 +1834,33 @@
       };
     }
 
-    ['repDemoEventSel', 'repDemoPurokSel', 'repEligCatSel'].forEach(function (id) {
+    if ($('repDemoPurokSel')) {
+      $('repDemoPurokSel').addEventListener('change', function () {
+        if ($('repDemoSitioSel')) populateSitioFilterSelect($('repDemoSitioSel'), this.value, $('repDemoSitioSel').value, 'No valid sitio');
+        renderDemographicReports();
+      });
+    }
+    if ($('repDemoSitioSel')) populateSitioFilterSelect($('repDemoSitioSel'), 'all', 'all', 'No valid sitio');
+    ['repDemoEventSel', 'repDemoSitioSel', 'repEligCatSel'].forEach(function (id) {
       var el = $(id); if (el) el.addEventListener('change', renderDemographicReports);
     });
     if ($('repRdsEventSel')) $('repRdsEventSel').addEventListener('change', function () { renderRdsReport(); if ($('repHofStatusSel') && $('repHofStatusSel').value === 'claimed') renderHofReport(); });
     ['repRdsRegion', 'repRdsProvince', 'repRdsCity', 'repRdsBarangay', 'repRdsEvacCenter', 'repRdsDisaster', 'repRdsOccurrence', 'repRdsSubmittedBy', 'repRdsCertifiedBy'].forEach(function (id) {
       var el = $(id); if (el) el.addEventListener('input', renderRdsReport);
     });
-    ['repHofPurokSel', 'repHofStatusSel'].forEach(function (id) {
+    if ($('repHofPurokSel')) {
+      $('repHofPurokSel').addEventListener('change', function () {
+        if ($('repHofSitioSel')) populateSitioFilterSelect($('repHofSitioSel'), this.value, $('repHofSitioSel').value, 'Unassigned');
+        renderHofReport();
+      });
+    }
+    if ($('repHofSitioSel')) populateSitioFilterSelect($('repHofSitioSel'), 'all', 'all', 'Unassigned');
+    ['repHofSitioSel', 'repHofStatusSel'].forEach(function (id) {
       var el = $(id); if (el) el.addEventListener('change', renderHofReport);
     });
 
-    function buildDemographicsXlsxSheets(evTitle, pkScope, catFilter, d) {
-      var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'Unassigned Purok' : pkScope);
+    function buildDemographicsXlsxSheets(evTitle, pkScope, catFilter, d, stScope) {
+      var scopeTxt = locationScopeLabel(pkScope, stScope);
       var todayTxt = typeof localDateStr === 'function' ? localDateStr() : '';
       var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
       var sumEl = d.eligRows.reduce(function (a, x) { a.t += x.total; a.v += x.verified; a.e += x.eligible; a.c += x.claimed; return a; }, { t: 0, v: 0, e: 0, c: 0 });
@@ -1712,27 +1909,28 @@
       });
       rows.push({ height: 22, cells: [{ v: 'Total (Sex-at-Birth)', s: 8 }, { v: sumSex.t, s: 9 }, { v: sumSex.e, s: 9 }, { v: sumSex.v, s: 9 }, { v: sumSex.c, s: 9 }, { v: d.total ? '100%' : '0%', s: 9 }] });
 
-      var rosterSheet = buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d);
+      var rosterSheet = buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d, stScope);
       return [
         { name: 'Demographics 1.1-1.3', colWidths: [36, 15, 14, 15, 14, 14, 15, 16], rows: rows, merges: merges, orientation: 'landscape' },
         rosterSheet
       ];
     }
 
-    function buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d) {
-      var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'Unassigned Purok' : pkScope);
+    function buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d, stScope) {
+      var scopeTxt = locationScopeLabel(pkScope, stScope);
       var catLbl = (!catFilter || catFilter === 'all') ? 'All Priority Groups' : (CATLABELS[catFilter] || catFilter);
       var rows = [
         { height: 28, cells: [{ v: 'BARANGAY STA. FE - BENEFICIARY ELIGIBILITY ROSTER', s: 1 }] },
         { height: 22, cells: [{ v: 'Category Filter: ' + catLbl + '  |  Scope: ' + scopeTxt + '  |  Event: ' + evTitle + '  |  Count: ' + d.roster.length, s: 2 }] },
         { height: 10, cells: [] },
-        { height: 24, cells: ['No.', 'Full Name', 'Purok', 'Date of Birth', 'Age', 'Sex', 'Civil Status', 'Eligibility Group', 'ID Verified', 'Status'].map(function (h) { return { v: h, s: 4 }; }) }
+        { height: 24, cells: ['No.', 'Full Name', 'Purok', 'Sitio', 'Date of Birth', 'Age', 'Sex', 'Civil Status', 'Eligibility Group', 'ID Verified', 'Status'].map(function (h) { return { v: h, s: 4 }; }) }
       ];
       d.roster.forEach(function (r, idx) {
         var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
         var st = d.claims[r.id] ? 'Claimed' : (r.revoked ? 'Revoked' : (r.eligible ? 'Eligible' : 'Pending'));
+        var sit = (typeof sitioOf === 'function' ? sitioOf(r) : '') || (r.sitio || '-');
         rows.push({ height: 20, cells: [
-          { v: idx + 1, s: 6 }, { v: r.name || '', s: 7 }, { v: purokOf(r) || 'Unassigned', s: 5 },
+          { v: idx + 1, s: 6 }, { v: r.name || '', s: 7 }, { v: purokOf(r) || 'Unassigned', s: 5 }, { v: sit, s: 5 },
           { v: r.dateOfBirth || '-', s: 6 }, { v: age !== null ? age : '-', s: 6 }, { v: shortSex(r.sexAtBirth), s: 6 },
           { v: r.civilStatus || '-', s: 6 }, { v: VSTATUS[r.vulnerabilityStatus] || 'General', s: 5 },
           { v: r.idVerified ? 'Yes' : 'No', s: 6 }, { v: st, s: 6 }
@@ -1740,9 +1938,9 @@
       });
       return {
         name: 'Eligibility Roster',
-        colWidths: [8, 32, 14, 16, 10, 10, 15, 24, 13, 14],
+        colWidths: [8, 32, 13, 18, 16, 10, 10, 15, 24, 13, 14],
         rows: rows,
-        merges: [{ r1: 0, c1: 0, r2: 0, c2: 9 }, { r1: 1, c1: 0, r2: 1, c2: 9 }],
+        merges: [{ r1: 0, c1: 0, r2: 0, c2: 10 }, { r1: 1, c1: 0, r2: 1, c2: 10 }],
         orientation: 'landscape'
       };
     }
@@ -1792,8 +1990,8 @@
       }];
     }
 
-    function buildHofXlsxSheets(pkScope, hofRows) {
-      var scopeTxt = pkScope === 'all' ? 'ALL PUROKS' : (pkScope === 'none' ? 'UNASSIGNED PUROK' : pkScope.toUpperCase());
+    function buildHofXlsxSheets(pkScope, hofRows, stScope) {
+      var scopeTxt = hofScopeTitleText(pkScope, stScope);
       var rows = [
         { height: 26, cells: [{ v: 'BARANGAY STA. FE, SAN MARCELINO, ZAMBALES', s: 1 }] },
         { height: 24, cells: [{ v: 'HEAD OF THE FAMILIES (' + scopeTxt + ')', s: 2 }] },
@@ -1846,29 +2044,32 @@
     if ($('repDemoPdfBtn')) $('repDemoPdfBtn').addEventListener('click', function () {
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var stScope = ($('repDemoSitioSel') && $('repDemoSitioSel').value) || 'all';
       var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
       loadClaimsForRepEvent(evId, function (m) {
-        downloadBrgyPdf(buildDemographicsPdfModel(pkScope, m, catFilter), 'barangay-demographics-report.pdf').catch(function (e) { alert(e.message); });
+        downloadBrgyPdf(buildDemographicsPdfModel(pkScope, m, catFilter, stScope), 'barangay-demographics-report.pdf').catch(function (e) { alert(e.message); });
       });
     });
     if ($('repDemoCsvBtn')) $('repDemoCsvBtn').addEventListener('click', function () {
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var stScope = ($('repDemoSitioSel') && $('repDemoSitioSel').value) || 'all';
       var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
       var evObj = allEvents.find(function (e) { return e.id === evId; });
       loadClaimsForRepEvent(evId, function (m) {
-        var d = computeDemographicsData(pkScope, m, catFilter);
-        downloadBrgyXlsx(buildDemographicsXlsxSheets(evObj ? evObj.title : 'All Events', pkScope, catFilter, d), 'Barangay-StaFe-Demographics-Report.xlsx');
+        var d = computeDemographicsData(pkScope, m, catFilter, stScope);
+        downloadBrgyXlsx(buildDemographicsXlsxSheets(evObj ? evObj.title : 'All Events', pkScope, catFilter, d, stScope), 'Barangay-StaFe-Demographics-Report.xlsx');
       });
     });
     if ($('repEligRosterCsvBtn')) $('repEligRosterCsvBtn').addEventListener('click', function () {
       var evId = ($('repDemoEventSel') && $('repDemoEventSel').value) || activeEventId;
       var pkScope = ($('repDemoPurokSel') && $('repDemoPurokSel').value) || 'all';
+      var stScope = ($('repDemoSitioSel') && $('repDemoSitioSel').value) || 'all';
       var catFilter = ($('repEligCatSel') && $('repEligCatSel').value) || 'all';
       var evObj = allEvents.find(function (e) { return e.id === evId; });
       loadClaimsForRepEvent(evId, function (m) {
-        var d = computeDemographicsData(pkScope, m, catFilter);
-        downloadBrgyXlsx([buildEligibilityRosterSheet(evObj ? evObj.title : 'All Events', pkScope, catFilter, d)], 'Barangay-StaFe-Eligibility-Roster.xlsx');
+        var d = computeDemographicsData(pkScope, m, catFilter, stScope);
+        downloadBrgyXlsx([buildEligibilityRosterSheet(evObj ? evObj.title : 'All Events', pkScope, catFilter, d, stScope)], 'Barangay-StaFe-Eligibility-Roster.xlsx');
       });
     });
 
@@ -1896,18 +2097,20 @@
     });
     if ($('repHofPdfBtn')) $('repHofPdfBtn').addEventListener('click', function () {
       var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stScope = ($('repHofSitioSel') && $('repHofSitioSel').value) || 'all';
       var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
       var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
       loadClaimsForRepEvent(stMode === 'claimed' ? evId : '', function (m) {
-        downloadBrgyPdf(buildHofPdfModel(pkScope, buildHofRows(pkScope, stMode, m)), 'head-of-the-families.pdf').catch(function (e) { alert(e.message); });
+        downloadBrgyPdf(buildHofPdfModel(pkScope, buildHofRows(pkScope, stMode, m, stScope), stScope), 'head-of-the-families.pdf').catch(function (e) { alert(e.message); });
       });
     });
     if ($('repHofCsvBtn')) $('repHofCsvBtn').addEventListener('click', function () {
       var pkScope = ($('repHofPurokSel') && $('repHofPurokSel').value) || 'all';
+      var stScope = ($('repHofSitioSel') && $('repHofSitioSel').value) || 'all';
       var stMode = ($('repHofStatusSel') && $('repHofStatusSel').value) || 'all';
       var evId = ($('repRdsEventSel') && $('repRdsEventSel').value) || activeEventId;
       loadClaimsForRepEvent(stMode === 'claimed' ? evId : '', function (m) {
-        downloadBrgyXlsx(buildHofXlsxSheets(pkScope, buildHofRows(pkScope, stMode, m)), 'Barangay-StaFe-Head-of-Families.xlsx');
+        downloadBrgyXlsx(buildHofXlsxSheets(pkScope, buildHofRows(pkScope, stMode, m, stScope), stScope), 'Barangay-StaFe-Head-of-Families.xlsx');
       });
     });
 
@@ -1986,12 +2189,13 @@
     if (expC) expC.addEventListener('click', function () {
       run('Exporting...', exportAll, function (data) {
         var perRes = {}; Object.keys(data.claims).forEach(function (eid) { Object.keys(data.claims[eid]).forEach(function (rid) { perRes[rid] = (perRes[rid] || 0) + 1; }); });
-        var rows = [['ID', 'Full Name', 'Last Name', 'First Name', 'Middle Name', 'Ext', 'Date of Birth', 'Age', 'Age Bracket', 'Sex-at-Birth', 'Civil Status', 'Address', 'Purok', 'Contact', 'Family Size', 'Category', 'ID Type', 'ID Verified', 'Eligible', 'Revoked', 'Approved By', 'Events Claimed', 'Registered At']].concat(
+        var rows = [['ID', 'Full Name', 'Last Name', 'First Name', 'Middle Name', 'Ext', 'Date of Birth', 'Age', 'Age Bracket', 'Sex-at-Birth', 'Civil Status', 'Address', 'Purok', 'Sitio', 'Contact', 'Family Size', 'Category', 'ID Type', 'ID Verified', 'Eligible', 'Revoked', 'Approved By', 'Events Claimed', 'Registered At']].concat(
           data.residents.map(function (r) {
             var sp = typeof splitResidentName === 'function' ? splitResidentName(r) : { lastName: '', firstName: '', middleName: '', suffix: '' };
             var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
             var br = typeof ageBracketOf === 'function' ? ageBracketOf(r.dateOfBirth) : '';
-            return [r.id, r.name, sp.lastName, sp.firstName, sp.middleName, sp.suffix, r.dateOfBirth || '', age !== null ? age : '', br, r.sexAtBirth || '', r.civilStatus || '', r.address, r.purok || '', r.contact || '', r.familySize || 1, r.vulnerabilityStatus || 'none', r.idType || '', r.idVerified ? 'Yes' : 'No', r.eligible ? 'Yes' : 'No', r.revoked ? 'Yes' : 'No', r.approvedBy || '', perRes[r.id] || 0, r.registeredAt];
+            var st = (typeof sitioOf === 'function' ? sitioOf(r) : '') || r.sitio || '';
+            return [r.id, r.name, sp.lastName, sp.firstName, sp.middleName, sp.suffix, r.dateOfBirth || '', age !== null ? age : '', br, r.sexAtBirth || '', r.civilStatus || '', r.address, r.purok || '', st, r.contact || '', r.familySize || 1, r.vulnerabilityStatus || 'none', r.idType || '', r.idVerified ? 'Yes' : 'No', r.eligible ? 'Yes' : 'No', r.revoked ? 'Yes' : 'No', r.approvedBy || '', perRes[r.id] || 0, r.registeredAt];
           }));
         dlBlob(new Blob([toCsv(rows)], { type: 'text/csv' }), 'relieftrack-residents.csv');
       });
