@@ -547,11 +547,31 @@
       if (elIdFile) elIdFile.value = '';
     });
   }
+  function encodeBoundedCanvas(canvas, quality) {
+    if (typeof canvasToBoundedJpeg === 'function') return canvasToBoundedJpeg(canvas, quality, 235000);
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+
+  function describeSubmitFailure(err, fallbackInline, fallbackModal) {
+    var code = (err && err.code) || '';
+    var msg = (err && err.message) || '';
+    if (code === 'PERMISSION_DENIED' || /permission_denied|permission/i.test(code + ' ' + msg)) {
+      return {
+        inline: 'Database rules rejected this submission (PERMISSION_DENIED). Please ensure the latest database.rules.json is published in Firebase Console and attached photos are within size limits.',
+        html: 'Tinanggihan ng Firebase Database Rules ang pagsusumite (<code>PERMISSION_DENIED</code>).<br/><br/>Para sa Admin: pakisigurong naka-publish sa Firebase Console ang pinakabagong <code>database.rules.json</code> mula sa repository.'
+      };
+    }
+    if (code && code.indexOf('relief/') === 0 && msg) {
+      return { inline: msg, html: esc(msg) };
+    }
+    return { inline: fallbackInline, html: fallbackModal };
+  }
+
   var cropConfirmBtn = document.getElementById('cropConfirmBtn');
   if (cropConfirmBtn) {
     cropConfirmBtn.addEventListener('click', function () {
       if (!cropCanvas) return;
-      var dataUrl = cropCanvas.toDataURL('image/jpeg', 0.72);
+      var dataUrl = encodeBoundedCanvas(cropCanvas, 0.72);
       if (cropModal) cropModal.style.display = 'none';
       if (elIdFile) elIdFile.value = '';
       setIdPhotoReady(dataUrl);
@@ -647,7 +667,7 @@
         var sx = (vw - sw) / 2, sy = (vh - sh) / 2;
         c.width = 856; c.height = 540;
         c.getContext('2d').drawImage(camVideo, sx, sy, sw, sh, 0, 0, 856, 540);
-        var idUrl = c.toDataURL('image/jpeg', 0.72);
+        var idUrl = encodeBoundedCanvas(c, 0.72);
         stopLiveCamera();
         if (camModal) camModal.style.display = 'none';
         setIdPhotoReady(idUrl);
@@ -656,7 +676,7 @@
         if (cw > maxW) { ch = Math.round(vh * maxW / vw); cw = maxW; }
         c.width = cw; c.height = ch;
         c.getContext('2d').drawImage(camVideo, 0, 0, cw, ch);
-        var selfieUrl = c.toDataURL('image/jpeg', 0.68);
+        var selfieUrl = encodeBoundedCanvas(c, 0.68);
         stopLiveCamera();
         if (camModal) camModal.style.display = 'none';
         setSelfiePhotoReady(selfieUrl);
@@ -1047,12 +1067,17 @@
           message: 'Ang pangalan at mobile number na ito (' + esc(contact) + ') ay <strong>nakarehistro na</strong> sa Barangay Sta. Fe.<br/><br/>Kung nais ninyong alamin ang status ng inyong QR Pass, gamitin ang <strong>Find My QR Code</strong> tab sa itaas o magsadya sa Barangay Hall.'
         });
       } else {
+        var failInfo = describeSubmitFailure(
+          err,
+          'Could not save your registration. Please check your connection and try again.',
+          'Hindi matagumpay na naitala ang inyong rehistro. Pakisuri ang koneksyon sa internet at subukan muli.'
+        );
         showModalAlert({
           type: 'error',
           title: 'Hindi Naisumite ang Rehistro',
           inlineId: 'rErr',
-          inlineMsg: 'Could not save your registration. Please check your connection and try again.',
-          message: 'Hindi matagumpay na naitala ang inyong rehistro. Pakisuri ang koneksyon sa internet at subukan muli.'
+          inlineMsg: failInfo.inline,
+          message: failInfo.html
         });
       }
     });
@@ -1146,7 +1171,12 @@
         console.error(err);
         elResubSubmit.disabled = false;
         elResubSubmit.textContent = 'I-submit ang Bagong ID →';
-        setResubMsg('Hindi naipadala ang bagong ID. Pakisubukan muli o magsadya sa Barangay Hall.');
+        var resubFail = describeSubmitFailure(
+          err,
+          'Hindi naipadala ang bagong ID. Pakisubukan muli o magsadya sa Barangay Hall.',
+          'Hindi naipadala ang bagong ID. Pakisubukan muli o magsadya sa Barangay Hall.'
+        );
+        setResubMsg(resubFail.inline);
       });
     });
   }

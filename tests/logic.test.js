@@ -574,6 +574,18 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     assert.ok(edt.changed.includes('items') && edt.changed.includes('rationingMode'));
     assert.strictEqual(fb.getAt('events/' + tevtId + '/rationingMode'), 'fixed');
     assert.strictEqual(fb.getAt('events/' + tevtId + '/items/inv_rice/qty'), 3);
+
+    // 6. rejectIdPhoto resets eligible/idVerified to false even if previously eligible; splitResidentName clamps; canvasToBoundedJpeg caps size
+    fb.getData().residents[rSmall.rid].eligible = true;
+    fb.getData().portal[rSmall.token].eligible = true;
+    await run("rejectIdPhoto('" + rSmall.rid + "','Expired ID')");
+    assert.strictEqual(fb.getAt('residents/' + rSmall.rid + '/eligible'), false);
+    assert.strictEqual(fb.getAt('residents/' + rSmall.rid + '/idVerified'), false);
+    assert.strictEqual(fb.getAt('portal/' + rSmall.token + '/eligible'), false);
+    const spLong = run("splitResidentName({name:'" + 'A'.repeat(70) + " " + 'B'.repeat(70) + "'})");
+    assert.ok(spLong.firstName.length <= 60 && spLong.lastName.length <= 60);
+    const bounded = run("(function(){ var mockC = { width: 856, height: 540, toDataURL: function(m, q){ return q > 0.5 ? 'x'.repeat(280000) : 'x'.repeat(120000); } }; return canvasToBoundedJpeg(mockC, 0.72, 235000); })()");
+    assert.ok(bounded.length <= 235000);
   });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

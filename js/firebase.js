@@ -471,9 +471,9 @@ function splitResidentName(r) {
     var rawSfx = parts.pop().toLowerCase();
     sfx = ({ jr: 'Jr.', 'jr.': 'Jr.', sr: 'Sr.', 'sr.': 'Sr.', ii: 'II', iii: 'III', iv: 'IV' })[rawSfx] || rawSfx;
   }
-  if (parts.length === 1) return { lastName: parts[0], firstName: '', middleName: '', suffix: sfx };
-  if (parts.length === 2) return { lastName: parts[1], firstName: parts[0], middleName: '', suffix: sfx };
-  return { lastName: parts[parts.length - 1], firstName: parts[0], middleName: parts.slice(1, -1).join(' '), suffix: sfx };
+  if (parts.length === 1) return { lastName: clean(parts[0], 60), firstName: '', middleName: '', suffix: clean(sfx, 15) };
+  if (parts.length === 2) return { lastName: clean(parts[1], 60), firstName: clean(parts[0], 60), middleName: '', suffix: clean(sfx, 15) };
+  return { lastName: clean(parts[parts.length - 1], 60), firstName: clean(parts[0], 60), middleName: clean(parts.slice(1, -1).join(' '), 60), suffix: clean(sfx, 15) };
 }
 
 /**
@@ -515,14 +515,17 @@ function registerResident(data, pending) {
       return lk;
     });
   }).then(function (lk) {
+    var resName = clean(data.name, 120);
+    var resAddr = clean(data.address, 200);
+    var resContact = clean(data.contact, 30);
     var resident = {
-      id: rid, name: data.name, address: data.address, contact: data.contact,
+      id: rid, name: resName, address: resAddr, contact: resContact,
       purok: data.purok || '', sitio: sitioNorm, familySize: fsize,
       vulnerabilityStatus: vt.primary, vulnerabilityTags: vt.tagsStr,
-      householdHead: data.name, firstName: split.firstName, middleName: split.middleName,
-      lastName: split.lastName, suffix: split.suffix,
+      householdHead: resName, firstName: clean(split.firstName, 60), middleName: clean(split.middleName, 60),
+      lastName: clean(split.lastName, 60), suffix: clean(split.suffix, 15),
       dateOfBirth: dob, sexAtBirth: sex, civilStatus: civilStatus,
-      idType: data.idType || '', idVerified: false,
+      idType: clean(data.idType, 30), idVerified: false,
       eligible: false, eligibilityReason: 'Pending admin approval', revoked: false,
       idPhotoStatus: data.idPhoto ? 'pending' : (data.idPhotoStatus || 'pending'),
       idPhotoRejectReason: '',
@@ -923,7 +926,39 @@ function getResidentByToken(token) {
   });
 }
 
-/** Client-side image compression: keeps ID photos under ~50KB to preserve localStorage quota */
+/**
+ * Encodes a canvas as a JPEG data URL bounded below maxChars (default 235,000,
+ * safely under database.rules.json's 250,000-char idPhoto/selfiePhoto ceiling).
+ */
+function canvasToBoundedJpeg(canvas, initialQuality, maxChars) {
+  var limit = maxChars || 235000;
+  var q = (initialQuality !== undefined) ? initialQuality : 0.72;
+  var dataUrl = canvas.toDataURL('image/jpeg', q);
+  if (dataUrl.length <= limit) return dataUrl;
+  var qualities = [0.6, 0.5, 0.4, 0.32];
+  for (var i = 0; i < qualities.length; i++) {
+    if (qualities[i] >= q) continue;
+    dataUrl = canvas.toDataURL('image/jpeg', qualities[i]);
+    if (dataUrl.length <= limit) return dataUrl;
+  }
+  var curCanvas = canvas;
+  for (var step = 0; step < 3 && dataUrl.length > limit; step++) {
+    var sw = Math.max(320, Math.round(curCanvas.width * 0.78));
+    var sh = Math.max(200, Math.round(curCanvas.height * 0.78));
+    var tmp = document.createElement('canvas');
+    tmp.width = sw;
+    tmp.height = sh;
+    var tctx = tmp.getContext('2d');
+    tctx.fillStyle = '#ffffff';
+    tctx.fillRect(0, 0, sw, sh);
+    tctx.drawImage(curCanvas, 0, 0, sw, sh);
+    curCanvas = tmp;
+    dataUrl = curCanvas.toDataURL('image/jpeg', 0.45);
+  }
+  return dataUrl;
+}
+
+/** Client-side image compression: keeps ID photos bounded under RTDB rules limit */
 function compressImageFile(file, maxDim, quality) {
   return new Promise(function (resolve, reject) {
     if (!file) return reject(new Error('No file provided.'));
@@ -955,7 +990,7 @@ function compressImageFile(file, maxDim, quality) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        var dataUrl = canvas.toDataURL('image/jpeg', quality);
+        var dataUrl = canvasToBoundedJpeg(canvas, quality, 235000);
         var kb = Math.round(dataUrl.length * 0.75 / 1024);
         resolve({ dataUrl: dataUrl, width: w, height: h, sizeKb: kb });
       };
@@ -1081,6 +1116,8 @@ function rejectIdPhoto(id, reason) {
     var reasonClean = clean(reason, 200) || 'Litrato ay malabo o hindi mabasa';
     var up = {};
     addResidentUpdates(up, r, {
+      eligible: false,
+      idVerified: false,
       idPhotoStatus: 'rejected',
       idPhotoRejectReason: reasonClean,
       updatedAt: SERVER_TS

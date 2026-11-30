@@ -1284,6 +1284,39 @@ const fillMembers = (p, fsize, seniorIdx) => {
     assert.deepStrictEqual(p.errors, []);
   });
 
+  await t('resident-register: surfaces clear database.rules.json diagnostic when RTDB rejects write with PERMISSION_DENIED', async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    // Stub db.ref().update to simulate RTDB PERMISSION_DENIED during registration
+    const origDb = p.w.db;
+    const origRef = origDb.ref.bind(origDb);
+    origDb.ref = function (pathArg) {
+      const r = origRef(pathArg);
+      if (!pathArg) {
+        r.update = async () => {
+          const e = new Error('PERMISSION_DENIED: Permission denied');
+          e.code = 'PERMISSION_DENIED';
+          throw e;
+        };
+      }
+      return r;
+    };
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    set('rN', 'Pedro Penduko'); set('rC', '09171234567');
+    p.d.getElementById('rPurokSelect').value = 'Purok 3';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rA', 'Sitio Ilong, Purok 3, Barangay Sta. Fe, San Marcelino, Zambales');
+    fillMembers(p, 2);
+    p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click();
+    await wait(300);
+    assert.ok(/PERMISSION_DENIED/.test(p.d.getElementById('rErr').textContent), p.d.getElementById('rErr').textContent);
+    assert.ok(/database\.rules\.json/.test(p.d.getElementById('rErr').textContent));
+    assert.ok(p.errors.every((e) => /PERMISSION_DENIED/.test(e)));
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();
