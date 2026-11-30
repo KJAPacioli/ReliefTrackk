@@ -229,12 +229,9 @@ function staffSignup(name, username, password, requestedRole) {
   var uname = normUser(username);
   if (!/^[a-z0-9._-]{3,30}$/.test(uname)) return Promise.reject(fail('bad-username'));
   function writeDbRequest(uid) {
-    return sha256Hex(password).then(function (hash) {
-      return db.ref('staffRequests/' + uid).set({
-        name: clean(name, 80), username: uname,
-        password: password, passwordHash: hash,
-        requestedRole: requestedRole === 'admin' ? 'admin' : 'staff', createdAt: SERVER_TS
-      });
+    return db.ref('staffRequests/' + uid).set({
+      name: clean(name, 80), username: uname,
+      requestedRole: requestedRole === 'admin' ? 'admin' : 'staff', createdAt: SERVER_TS
     });
   }
   if (!auth) {
@@ -244,11 +241,6 @@ function staffSignup(name, username, password, requestedRole) {
     return writeDbRequest(cred.user.uid).catch(function (e) {
       return cred.user.delete().catch(function () {}).then(function () { throw e; });
     }).then(function () { return auth.signOut(); });
-  }).catch(function (err) {
-    if (err && (err.code === 'auth/configuration-not-found' || err.code === 'auth/operation-not-allowed' || /CONFIGURATION_NOT_FOUND/i.test(err.message || ''))) {
-      return writeDbRequest(genId('req'));
-    }
-    throw err;
   });
 }
 function getStaffList() {
@@ -269,8 +261,6 @@ function approveStaffRequest(uid, role) {
     var staffObj = {
       name: r.name, username: r.username, role: role, createdAt: SERVER_TS, approvedBy: staffName()
     };
-    if (r.password) staffObj.password = r.password;
-    if (r.passwordHash) staffObj.passwordHash = r.passwordHash;
     up['staff/' + uid] = staffObj;
     up['staffRequests/' + uid] = null;
     auditOps(up, 'CREATE_ACCOUNT', 'staff', uid, r.username + ' → ' + role);

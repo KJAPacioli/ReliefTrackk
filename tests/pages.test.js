@@ -101,6 +101,7 @@ const SEED = () => ({
     assert.ok(p.d.getElementById('usersTbody').textContent.includes('Ana Admin'));
     p.d.querySelector('[data-act="reqApprove"]').click(); await wait(300);
     assert.strictEqual(p.fb.getAt('staff/uid_new/role'), 'staff'); assert.strictEqual(p.fb.getAt('staffRequests/uid_new'), null);
+    assert.strictEqual(p.fb.getAt('staff/uid_new/password'), null); assert.strictEqual(p.fb.getAt('staff/uid_new/passwordHash'), null);
     assert.deepStrictEqual(p.errors, []);
   });
   await t('dashboard: signed-out visitor is redirected and sees nothing', async () => {
@@ -132,6 +133,7 @@ const SEED = () => ({
     p.d.getElementById('sBtn').click(); await wait(300);
     assert.ok(p.d.getElementById('sSuc').classList.contains('show'));
     assert.strictEqual(p.fb.getAt('staffRequests/uid_zed99/requestedRole'), 'staff'); assert.strictEqual(p.fb.getAt('staff/uid_zed99'), null);
+    assert.strictEqual(p.fb.getAt('staffRequests/uid_zed99/password'), null); assert.strictEqual(p.fb.getAt('staffRequests/uid_zed99/passwordHash'), null);
     assert.ok(!/RELIEF2025|admin123|sysadmin123|staff123/.test(fs.readFileSync(path.join(OUT, 'staff-login.html'), 'utf8') + fs.readFileSync(path.join(OUT, 'js/staff-login.js'), 'utf8')));
   });
   await t('resident-register: validates, registers once (Enter key + double click), redirects with token (no recovery code)', async () => {
