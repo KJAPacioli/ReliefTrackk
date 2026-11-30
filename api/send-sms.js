@@ -30,11 +30,19 @@ function sanitizeSmsText(msg) {
     .slice(0, 480);
 }
 
+function parseSimSlot(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  var n = parseInt(String(val).trim(), 10);
+  return (!isNaN(n) && n >= 0 && n <= 4) ? n : null;
+}
+
 function createSmsHandler(deps) {
   deps = deps || {};
   var doFetch = deps.fetch || globalThis.fetch;
   var getKey = deps.getApiKey || function () { return process.env.OPENSMS_API_KEY || ''; };
-  var smsEndpoint = deps.endpoint || OPENSMS_API_URL;
+  var getDeviceId = deps.getDeviceId || function () { return process.env.OPENSMS_DEVICE_ID || ''; };
+  var getSimSlot = deps.getSimSlot || function () { return process.env.OPENSMS_SIM_SLOT; };
+  var smsEndpoint = deps.endpoint || process.env.OPENSMS_API_URL || OPENSMS_API_URL;
   var now = deps.now || function () { return Date.now(); };
   var hourlyLimit = deps.hourlyLimit || parseInt(process.env.SMS_HOURLY_LIMIT || '120', 10) || 120;
   var dailyCap = deps.dailyCap || parseInt(process.env.SMS_DAILY_CAP || '500', 10) || 500;
@@ -44,11 +52,90 @@ function createSmsHandler(deps) {
 
   return async function handler(req, res) {
     if (req.method === 'GET') {
+      var apiKeyGet = String(getKey() || '').trim();
+      var defaultDevId = String(getDeviceId() || '').trim();
+      var defaultSim = parseSimSlot(getSimSlot());
+      var qMessageId = '';
+      if (req.query && req.query.messageId) {
+        qMessageId = String(req.query.messageId).trim();
+      } else if (req.url && req.url.indexOf('?') !== -1) {
+        try { qMessageId = String(new URL(req.url, 'http://localhost').searchParams.get('messageId') || '').trim(); } catch (e) {}
+      }
+
+      if (qMessageId) {
+        var getAuthRes = await authH.requireAdminStaff(
+          req,
+          'Sign in as Barangay Admin or Sysadmin to check SMS status.',
+          'Only barangay administrators can check SMS delivery status.'
+        );
+        if (getAuthRes.errorStatus) {
+          return res.status(getAuthRes.errorStatus).json({ ok: false, code: getAuthRes.code, error: getAuthRes.error });
+        }
+        if (!/^[a-zA-Z0-9_-]{3,120}$/.test(qMessageId)) {
+          return res.status(400).json({ ok: false, code: 'invalid-argument', error: 'Invalid OpenSMS messageId.' });
+        }
+        if (!apiKeyGet) {
+          return res.status(200).json({
+            ok: true,
+            configured: false,
+            status: 'not_configured',
+            provider: 'opensms',
+            providerMessageId: qMessageId
+          });
+        }
+        var stCtrl = new AbortController();
+        var stTimer = setTimeout(function () { stCtrl.abort(); }, timeoutMs);
+        var stResp;
+        try {
+          stResp = await doFetch(smsEndpoint.replace(/\/+$/, '') + '/' + encodeURIComponent(qMessageId), {
+            method: 'GET',
+            signal: stCtrl.signal,
+            headers: {
+              'Authorization': 'Bearer ' + apiKeyGet,
+              'Accept': 'application/json'
+            }
+          });
+        } catch (err) {
+          clearTimeout(stTimer);
+          return res.status(502).json({
+            ok: false,
+            code: err && err.name === 'AbortError' ? 'timeout' : 'network-error',
+            provider: 'opensms',
+            error: err && err.name === 'AbortError' ? 'OpenSMS status request timed out.' : 'Could not reach OpenSMS gateway.'
+          });
+        }
+        clearTimeout(stTimer);
+        var stBody = await stResp.json().catch(function () { return null; });
+        if (!stResp.ok) {
+          var stDet = sanitizeSmsText(stBody && (stBody.error || stBody.message));
+          if (apiKeyGet && stDet) stDet = stDet.split(apiKeyGet).join('[redacted]');
+          return res.status(502).json({
+            ok: false,
+            code: 'provider-error',
+            provider: 'opensms',
+            error: 'OpenSMS returned HTTP ' + stResp.status + (stDet ? ' (' + stDet + ')' : '.')
+          });
+        }
+        var stObj = (stBody && stBody.data && typeof stBody.data === 'object') ? stBody.data : stBody;
+        return res.status(200).json({
+          ok: true,
+          configured: true,
+          provider: 'opensms',
+          providerMessageId: String((stObj && stObj.id) || qMessageId),
+          providerStatus: String((stObj && stObj.status) || 'pending').toLowerCase(),
+          error: sanitizeSmsText((stObj && (stObj.error || stObj.failureReason || stObj.reason)) || '')
+        });
+      }
+
       return res.status(200).json({
         ok: true,
-        configured: !!String(getKey() || '').trim(),
+        configured: !!apiKeyGet,
         provider: 'opensms',
-        endpoint: smsEndpoint
+        endpoint: smsEndpoint,
+        hasDeviceId: !!defaultDevId,
+        simSlot: defaultSim,
+        hourlyLimit: hourlyLimit,
+        dailyCap: dailyCap
       });
     }
     if (req.method !== 'POST') {
@@ -95,6 +182,12 @@ function createSmsHandler(deps) {
       });
     }
 
+    var payload = { to: recipient, message: text };
+    var targetDeviceId = sanitizeSmsText((body && body.deviceId) || getDeviceId()).slice(0, 100);
+    if (targetDeviceId) payload.deviceId = targetDeviceId;
+    var targetSimSlot = parseSimSlot((body && body.simSlot !== undefined) ? body.simSlot : getSimSlot());
+    if (targetSimSlot !== null) payload.simSlot = targetSimSlot;
+
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs);
     var resp;
@@ -107,7 +200,7 @@ function createSmsHandler(deps) {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ to: recipient, message: text })
+        body: JSON.stringify(payload)
       });
     } catch (err) {
       clearTimeout(timer);

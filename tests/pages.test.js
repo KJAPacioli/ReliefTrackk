@@ -1365,6 +1365,103 @@ const fillMembers = (p, fsize, seniorIdx) => {
     assert.deepStrictEqual(p.errors, []);
   });
 
+  await t('dashboard: SMS Blast tab (admin-only gating, Purok/Sitio/Category dedup filters, Event shortcut, OpenSMS blast & delivery status refresh)', async () => {
+    const staffView = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_staff' } });
+    await wait(250);
+    assert.strictEqual(staffView.d.querySelector('.nl[data-section="sms"]').style.display, 'none');
+    assert.strictEqual(staffView.d.getElementById('sec-sms').hidden, true);
+    assert.deepStrictEqual(staffView.errors, []);
+
+    const seed = baseSeed(resMap([
+      mkRes(1, { name: 'Lola Marta', contact: '09171110001', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityStatus: 'senior', eligible: true, idVerified: true }),
+      mkRes(2, { name: 'Lolo Jose Dup', contact: '+639171110001', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityStatus: 'senior', eligible: true, idVerified: true }),
+      mkRes(3, { name: 'Ana Oit', contact: '09172220002', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityStatus: 'pwd', eligible: true, idVerified: true }),
+      mkRes(4, { name: 'Ben Ilong', contact: '09173330003', purok: 'Purok 3', sitio: 'Sitio Ilong', vulnerabilityStatus: 'senior', eligible: true, idVerified: true }),
+      mkRes(5, { name: 'Cora Pending', contact: '09174440004', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityStatus: 'senior', eligible: false, idVerified: false })
+    ]), {
+      events: {
+        evt_sitio: {
+          id: 'evt_sitio',
+          title: 'Sitio Oit Medical Mission',
+          category: 'medical',
+          status: 'upcoming',
+          eventDate: '2026-12-10',
+          eventTime: '08:00',
+          location: 'Sitio Oit Covered Court',
+          targetPurok: 'Purok 1',
+          targetSitio: 'Sitio Oit',
+          targetGroup: 'all'
+        }
+      }
+    });
+
+    const p = await adminPage(seed);
+    const curUser = p.w.firebase.auth().currentUser;
+    curUser.getIdToken = async () => 'tok_admin_blast';
+    const apiCalls = [];
+    let seq = 0;
+    p.w.fetch = async (url, init) => {
+      apiCalls.push({ url: String(url), method: (init && init.method) || 'GET', body: init && init.body ? JSON.parse(init.body) : null });
+      const u = String(url);
+      if (u.includes('/api/send-sms?messageId=')) {
+        const mid = decodeURIComponent(u.split('messageId=')[1]);
+        return { ok: true, json: async () => ({ ok: true, configured: true, provider: 'opensms', providerMessageId: mid, providerStatus: 'sent' }) };
+      }
+      if (u.includes('/api/send-sms') && (!init || init.method === 'GET')) {
+        return { ok: true, json: async () => ({ ok: true, configured: true, provider: 'opensms', hasDeviceId: true, simSlot: 1, hourlyLimit: 120, dailyCap: 500 }) };
+      }
+      if (u.includes('/api/send-sms') && init && init.method === 'POST') {
+        seq++;
+        return { ok: true, json: async () => ({ ok: true, sent: true, status: 'queued', provider: 'opensms', providerMessageId: 'osms_blast_' + seq, providerStatus: 'pending', to: JSON.parse(init.body).to }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+
+    p.d.querySelector('.nl[data-section="sms"]').click();
+    p.d.getElementById('smsGatewayRecheckBtn').click();
+    await wait(250);
+    assert.ok(/Connected \(OpenSMS DITO SIM Gateway\)/.test(p.d.getElementById('smsBlastGatewayBadge').textContent));
+    assert.ok(/Device pinned · SIM Slot 1/.test(p.d.getElementById('smsGatewaySpecs').textContent));
+
+    // Filter Purok 1 + Sitio Oit (eligible): 3 eligible households matched, 1 duplicate phone skipped -> 2 unique numbers
+    p.d.getElementById('smsBlastPurok').value = 'Purok 1';
+    p.d.getElementById('smsBlastPurok').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('smsBlastSitio').value = 'Sitio Oit';
+    p.d.getElementById('smsBlastSitio').dispatchEvent(new p.w.Event('change'));
+    await wait(100);
+    assert.ok(/3 households matched · 2 unique valid PH mobile numbers/.test(p.d.getElementById('smsBlastCountBox').textContent), p.d.getElementById('smsBlastCountBox').textContent);
+    assert.ok(/1 shared\/duplicate number skipped/.test(p.d.getElementById('smsBlastCountBox').textContent), p.d.getElementById('smsBlastCountBox').textContent);
+
+    // Quick Event shortcut pre-fills template and targets
+    p.d.querySelector('.nl[data-section="events"]').click();
+    await wait(150);
+    const evSmsBtn = p.d.querySelector('[data-act="smsEvent"]');
+    assert.ok(evSmsBtn, 'Event SMS shortcut button rendered');
+    evSmsBtn.click();
+    await wait(150);
+    assert.ok(p.d.getElementById('sec-sms').classList.contains('active'));
+    assert.ok(p.d.getElementById('smsBlastMsg').value.includes('Sitio Oit Medical Mission'));
+
+    // Send SMS Blast via OpenSMS
+    p.d.getElementById('smsBlastSendBtn').click();
+    await wait(350);
+    const postCalls = apiCalls.filter((c) => c.method === 'POST' && c.url.includes('/api/send-sms'));
+    assert.strictEqual(postCalls.length, 2);
+    assert.deepStrictEqual(postCalls.map((c) => c.body.to).sort(), ['+639171110001', '+639172220002']);
+    assert.ok(/Completed: 2 queued\/logged, 0 failed out of 2/.test(p.d.getElementById('smsBlastProgressText').textContent), p.d.getElementById('smsBlastProgressText').textContent);
+    assert.strictEqual(p.d.getElementById('smsBlastStatus').tagName, 'SELECT');
+    assert.ok(p.d.getElementById('smsBlastLogTbody').textContent.includes('Queued (OpenSMS)'));
+
+    // Refresh Delivery Status polls GET /api/send-sms?messageId=... and upgrades badges to Sent (OpenSMS)
+    p.d.getElementById('smsRefreshAllBtn').click();
+    await wait(300);
+    const statusPolls = apiCalls.filter((c) => c.method === 'GET' && c.url.includes('/api/send-sms?messageId='));
+    assert.strictEqual(statusPolls.length, 2);
+    assert.ok(p.d.getElementById('smsBlastLogTbody').textContent.includes('Sent (OpenSMS)'));
+    assert.ok(Object.values(p.fb.getAt('smsNotifications') || {}).every((x) => x.status === 'sent_opensms'));
+    assert.deepStrictEqual(p.errors, []);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

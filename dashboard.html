@@ -190,6 +190,7 @@
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
 <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z"/></symbol>
 <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+<symbol id="i-sms" viewBox="0 0 24 24"><path d="M21 14a2 2 0 01-2 2H8l-5 4V6a2 2 0 012-2h14a2 2 0 012 2z"/><path d="M8 9h8M8 12h5"/></symbol>
 </defs></svg>
 
 
@@ -204,6 +205,7 @@
     <button class="nl" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg><span>Inventory</span></button>
     <button class="nl" data-section="events"><svg class="ic"><use href="#i-calendar"/></svg><span>Events</span></button>
     <button class="nl" data-section="announcements"><svg class="ic"><use href="#i-megaphone"/></svg><span>Announcements</span></button>
+    <button class="nl" data-section="sms" data-admin-only><svg class="ic"><use href="#i-sms"/></svg><span>SMS Blast</span></button>
     <button class="nl" data-section="ai"><svg class="ic"><use href="#i-trend"/></svg><span>Analytics</span></button>
     <button class="nl" data-section="insights"><svg class="ic"><use href="#i-spark"/></svg><span>AI Insights</span></button>
     <button class="nl" data-section="reports"><svg class="ic"><use href="#i-file"/></svg><span>Reports</span></button>
@@ -224,6 +226,7 @@
   <a class="mm-link" data-section="inventory"><svg class="ic"><use href="#i-box"/></svg>Inventory</a>
   <a class="mm-link" data-section="events"><svg class="ic"><use href="#i-calendar"/></svg>Events</a>
   <a class="mm-link" data-section="announcements"><svg class="ic"><use href="#i-megaphone"/></svg>Announcements</a>
+  <a class="mm-link" data-section="sms" data-admin-only><svg class="ic"><use href="#i-sms"/></svg>SMS Blast</a>
   <a class="mm-link" data-section="ai"><svg class="ic"><use href="#i-trend"/></svg>Analytics</a>
   <a class="mm-link" data-section="insights"><svg class="ic"><use href="#i-spark"/></svg>AI Insights</a>
   <a class="mm-link" data-section="reports"><svg class="ic"><use href="#i-file"/></svg>Reports</a>
@@ -562,7 +565,10 @@
           <span class="ptit" style="color:var(--g2);">SMS Notifications (OpenSMS Android Gateway)</span>
           <span id="smsGatewayBadge" class="ba bpd" style="margin-left:8px;">Checking gateway...</span>
         </div>
-        <span class="pb" id="smsLogBadge">0 logged</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="tbn" id="smsPendingRefreshBtn" style="font-size:.7rem;padding:4px 10px;">↻ Refresh Status</button>
+          <span class="pb" id="smsLogBadge">0 logged</span>
+        </div>
       </div>
       <div style="padding:14px 18px;border-bottom:1.5px solid #edf5e0;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
         <div style="flex:1;min-width:170px;">
@@ -936,6 +942,136 @@
     <div class="pn">
       <div class="ph"><span class="ptit">Posted Announcements</span><span class="pb" id="annBadge">0 posts</span></div>
       <div id="annListDash" style="padding:6px 0;"></div>
+    </div>
+  </section>
+
+  <!-- ══ SMS BLAST & OPENSMS GATEWAY ══ -->
+  <section class="ds" id="sec-sms" data-admin-only>
+    <h2 class="sti">SMS Blast &amp; OpenSMS Gateway</h2>
+    <p class="ssu">Magpadala ng targeted SMS updates sa mga residente ng Barangay Sta. Fe gamit ang OpenSMS Android Phone / DITO SIM Gateway</p>
+
+    <div class="pn" style="margin-bottom:14px;border:1.5px solid #cfe4be;">
+      <div class="ph" style="background:#f6fbf1;flex-wrap:wrap;gap:8px;">
+        <div>
+          <span class="ptit" style="color:var(--g2);">OpenSMS Gateway Status</span>
+          <span id="smsBlastGatewayBadge" class="ba bpd" style="margin-left:8px;">Checking gateway...</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="smsGatewaySpecs" style="font-size:.7rem;color:var(--text-muted);font-weight:700;">API: opensms.dev/api/v1/messages</span>
+          <button type="button" class="tbn" id="smsGatewayRecheckBtn" style="font-size:.7rem;padding:4px 10px;">↻ Check Gateway</button>
+        </div>
+      </div>
+      <div style="padding:12px 18px;font-size:.75rem;color:var(--text-mid);line-height:1.6;">
+        Ang bawat mensahe ay ipinapadala mula sa server (<code>/api/send-sms</code>) gamit ang <code>OPENSMS_API_KEY</code> (mula sa <strong>opensms.dev/dashboard/api-keys</strong>) papunta sa nakapares na Barangay Android phone. Ang mga numerong walang valid PH mobile o magkapareho sa iisang pamilya ay awtomatikong inaalis sa listahan upang hindi mag-doble ang SMS at protektado ang SIM load.
+      </div>
+    </div>
+
+    <!-- Targeted SMS Blast Composer -->
+    <div class="pn" style="margin-bottom:14px;">
+      <div class="ph">
+        <span class="ptit">Targeted SMS Blast (Broadcast)</span>
+        <span class="pb" id="smsBlastMatchedBadge">0 recipients</span>
+      </div>
+      <div style="padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;">
+        <div style="grid-column:1 / -1;">
+          <label class="fl2" for="smsBlastEventSel">Load Target &amp; Template from Distribution Event (Optional)</label>
+          <select class="dash-input" id="smsBlastEventSel">
+            <option value="">— Custom Filter / Manual Message —</option>
+          </select>
+        </div>
+        <div>
+          <label class="fl2" for="smsBlastStatus">Resident Status</label>
+          <select class="dash-input" id="smsBlastStatus">
+            <option value="eligible">Approved / Eligible Only</option>
+            <option value="pending">Pending Verification Only</option>
+            <option value="all">All Registered (Non-Revoked)</option>
+          </select>
+        </div>
+        <div>
+          <label class="fl2" for="smsBlastPurok">Target Purok</label>
+          <select class="dash-input" id="smsBlastPurok">
+            <option value="all">All Puroks (1–5)</option>
+            <option value="Purok 1">Purok 1</option>
+            <option value="Purok 2">Purok 2</option>
+            <option value="Purok 3">Purok 3</option>
+            <option value="Purok 4">Purok 4</option>
+            <option value="Purok 5">Purok 5</option>
+          </select>
+        </div>
+        <div>
+          <label class="fl2" for="smsBlastSitio">Target Sitio</label>
+          <select class="dash-input" id="smsBlastSitio">
+            <option value="all">All Sitios</option>
+          </select>
+        </div>
+        <div>
+          <label class="fl2" for="smsBlastGroup">Beneficiary Category</label>
+          <select class="dash-input" id="smsBlastGroup">
+            <option value="all">All Categories</option>
+            <option value="indigent">Indigent / 4Ps</option>
+            <option value="pwd">PWD</option>
+            <option value="senior">Senior Citizens</option>
+            <option value="disaster">Disaster-Affected</option>
+            <option value="none">Regular Households</option>
+          </select>
+        </div>
+        <div style="grid-column:1 / -1;background:#f4fbf0;border:1px solid #cfe4be;border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div id="smsBlastCountBox" style="font-size:.78rem;font-weight:700;color:var(--g2);">0 households matched · 0 unique valid PH mobile numbers</div>
+          <button type="button" class="tbn" id="smsBlastPreviewToggle" style="font-size:.72rem;padding:4px 10px;">Preview Recipients</button>
+        </div>
+        <div id="smsBlastPreviewWrap" style="grid-column:1 / -1;display:none;max-height:170px;overflow-y:auto;border:1px solid #e1eed6;border-radius:10px;padding:8px 12px;background:#fff;font-size:.74rem;">
+          <div id="smsBlastPreviewList"></div>
+        </div>
+        <div style="grid-column:1 / -1;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+            <label class="fl2" for="smsBlastMsg" style="margin:0;">SMS Message (Filipino / English, max 480 chars)</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="tbn sms-tpl-btn" data-tpl="schedule" style="font-size:.68rem;padding:3px 9px;">📅 Relief Schedule</button>
+              <button type="button" class="tbn sms-tpl-btn" data-tpl="verify" style="font-size:.68rem;padding:3px 9px;">🪪 ID Reminder</button>
+              <button type="button" class="tbn sms-tpl-btn" data-tpl="advisory" style="font-size:.68rem;padding:3px 9px;">⚠️ Advisory</button>
+            </div>
+          </div>
+          <textarea class="dash-input" id="smsBlastMsg" rows="3" maxlength="480" placeholder="Hal. Barangay Sta. Fe ReliefTrack: Magandang araw! May pamamahagi ng ayuda bukas sa Barangay Hall mula 8:00 AM. Dalhin ang inyong QR Pass." style="resize:vertical;height:86px;line-height:1.5;"></textarea>
+          <div id="smsBlastCharCount" style="font-size:.7rem;color:var(--text-muted);font-weight:600;margin-top:4px;">0 / 480 characters · 1 SMS segment</div>
+        </div>
+        <div style="grid-column:1 / -1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="bs" id="smsBlastSendBtn" style="margin:0;width:auto;padding:0 22px;">Send SMS Blast (0 recipients)</button>
+          <button type="button" class="tbn dl" id="smsBlastCancelBtn" style="display:none;height:40px;padding:0 16px;">Stop Blast</button>
+        </div>
+        <div id="smsBlastProgressWrap" style="grid-column:1 / -1;display:none;">
+          <div style="height:8px;background:#e8f1de;border-radius:99px;overflow:hidden;margin-bottom:6px;">
+            <div id="smsBlastProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--g4),var(--g3));transition:width .25s;"></div>
+          </div>
+          <div id="smsBlastProgressText" style="font-size:.76rem;font-weight:700;color:var(--g2);"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full SMS Dispatch Log & Delivery Status Refresh -->
+    <div class="pn">
+      <div class="ph" style="flex-wrap:wrap;gap:8px;">
+        <span class="ptit">SMS Delivery History (OpenSMS)</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="tbn mk" id="smsRefreshAllBtn" style="font-size:.72rem;padding:5px 12px;">↻ Refresh Delivery Status</button>
+          <span class="pb" id="smsBlastLogBadge">0 logged</span>
+        </div>
+      </div>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Recipient</th>
+              <th>Type</th>
+              <th>Message</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="smsBlastLogTbody">
+            <tr class="es"><td colspan="5">No SMS notifications logged yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 

@@ -22,8 +22,8 @@
 
     var roleAccess = {
       staff:    ['dashboard', 'residents', 'scanner', 'inventory'],
-      admin:    ['dashboard', 'residents', 'pending-verifications', 'scanner', 'inventory', 'events', 'announcements', 'ai', 'insights', 'reports', 'eligibility'],
-      sysadmin: ['dashboard', 'residents', 'pending-verifications', 'scanner', 'inventory', 'events', 'announcements', 'ai', 'insights', 'reports', 'eligibility', 'users', 'audit']
+      admin:    ['dashboard', 'residents', 'pending-verifications', 'scanner', 'inventory', 'events', 'announcements', 'sms', 'ai', 'insights', 'reports', 'eligibility'],
+      sysadmin: ['dashboard', 'residents', 'pending-verifications', 'scanner', 'inventory', 'events', 'announcements', 'sms', 'ai', 'insights', 'reports', 'eligibility', 'users', 'audit']
     };
     var allowed = roleAccess[role] || roleAccess.staff;
     document.querySelectorAll('.nl[data-section], .mm-link[data-section]').forEach(function (b) { if (allowed.indexOf(b.dataset.section) === -1) b.style.display = 'none'; });
@@ -120,7 +120,8 @@
       if (name === 'ai')          updateAiStats();
       if (name === 'inventory')   renderMovements();
       if (name === 'pending-verifications' || name === 'residents') renderIdVerificationQueue();
-      if (name === 'pending-verifications' && isAdmin) { refreshSmsGatewayStatus(); renderSmsLogs(); }
+      if ((name === 'pending-verifications' || name === 'sms') && isAdmin) { refreshSmsGatewayStatus(); renderSmsLogs(); }
+      if (name === 'sms' && isAdmin) { renderSmsBlastEventOptions(); renderSmsBlastAudience(); }
     }
     document.querySelectorAll('.nl[data-section]').forEach(function (b) { b.addEventListener('click', function () { showSection(b.dataset.section); }); });
     document.querySelectorAll('.mm-link[data-section]').forEach(function (l) { l.addEventListener('click', function () { showSection(l.dataset.section); }); });
@@ -149,6 +150,7 @@
       dupCounts = {};
       allResidents.forEach(function (x) { var k = normName(x.name) + '|' + normName(x.address); dupCounts[k] = (dupCounts[k] || 0) + 1; });
       renderDashboard(); renderResidents(); renderSummaryTable(); updateAiStats();
+      if (isAdmin) renderSmsBlastAudience();
       if ($('sec-reports') && $('sec-reports').classList.contains('active')) renderReports();
       if (isAdmin && !phoneMigrationDone) {   // give already-registered households a phone-based recovery key (idempotent)
         phoneMigrationDone = true;
@@ -160,6 +162,7 @@
     track(onAnnouncementsChange(function (a) { allAnnouncements = a; renderAnnouncements(); }, showDbError));
     track(onEventsChange(function (e) {
       allEvents = e; renderEvents(); renderUpcomingEvents();
+      if (isAdmin) renderSmsBlastEventOptions();
       var dist = distEvents();
       if (!activeEventId || !dist.some(function (x) { return x.id === activeEventId; })) setActiveEvent(pickDefaultEvent()); else renderEventSelectors();
     }, showDbError));
@@ -465,45 +468,346 @@
     }
 
     function refreshSmsGatewayStatus() {
-      var badge = $('smsGatewayBadge');
-      if (!badge || typeof checkSmsServiceStatus !== 'function') return;
+      var badges = [$('smsGatewayBadge'), $('smsBlastGatewayBadge')].filter(Boolean);
+      var specsEl = $('smsGatewaySpecs');
+      if (!badges.length || typeof checkSmsServiceStatus !== 'function') return;
       checkSmsServiceStatus().then(function (st) {
         if (st && st.configured) {
-          badge.className = 'ba bok';
-          badge.textContent = 'Connected (OpenSMS DITO SIM Gateway)';
+          badges.forEach(function (b) {
+            b.className = 'ba bok';
+            b.textContent = 'Connected (OpenSMS DITO SIM Gateway)';
+          });
+          if (specsEl) {
+            var extras = [];
+            if (st.hasDeviceId) extras.push('Device pinned');
+            if (st.simSlot !== null && st.simSlot !== undefined) extras.push('SIM Slot ' + st.simSlot);
+            extras.push('Limits: ' + (st.hourlyLimit || 120) + '/hr · ' + (st.dailyCap || 500) + '/day');
+            specsEl.textContent = 'OpenSMS v1 · ' + extras.join(' · ');
+          }
         } else {
-          badge.className = 'ba bdu';
-          badge.textContent = 'Not Configured (Add OPENSMS_API_KEY in Vercel)';
+          badges.forEach(function (b) {
+            b.className = 'ba bdu';
+            b.textContent = 'Not Configured (Add OPENSMS_API_KEY in Vercel)';
+          });
+          if (specsEl) specsEl.textContent = 'API: opensms.dev/api/v1/messages (OPENSMS_API_KEY missing)';
         }
       }).catch(function () {
-        badge.className = 'ba bpd';
-        badge.textContent = 'Offline / Local Mode';
+        badges.forEach(function (b) {
+          b.className = 'ba bpd';
+          b.textContent = 'Offline / Local Mode';
+        });
       });
     }
 
     function renderSmsLogs() {
-      var tbody = $('smsLogTbody'), badge = $('smsLogBadge');
-      if (!tbody) return;
-      if (badge) badge.textContent = allSmsLogs.length + ' logged';
-      if (!allSmsLogs.length) {
-        tbody.innerHTML = '<tr class="es"><td colspan="5">No SMS notifications logged yet.</td></tr>';
-        return;
-      }
+      var pairs = [
+        { tbody: $('smsLogTbody'), badge: $('smsLogBadge') },
+        { tbody: $('smsBlastLogTbody'), badge: $('smsBlastLogBadge') }
+      ];
       var statusMap = {
+        sent_opensms: { cls: 'bok', label: 'Sent (OpenSMS)' },
+        processing_opensms: { cls: 'bpd', label: 'Sending on Phone' },
         queued_opensms: { cls: 'bok', label: 'Queued (OpenSMS)' },
         sending: { cls: 'bpd', label: 'Sending...' },
         not_configured: { cls: 'bdu', label: 'API Key Not Set' },
         sent_simulated: { cls: 'bpd', label: 'Logged (Local/Sim)' },
         failed: { cls: 'ber', label: 'Failed' }
       };
-      tbody.innerHTML = allSmsLogs.slice(0, 30).map(function (item) {
+      var rowsHtml = allSmsLogs.length ? allSmsLogs.slice(0, 40).map(function (item) {
         var meta = statusMap[item.status] || { cls: 'bpd', label: item.status || 'unknown' };
-        var errNote = item.error ? '<br/><small style="color:#a93226;">' + esc(item.error) + '</small>' : (item.providerMessageId ? '<br/><small style="color:var(--text-muted);">ID: ' + esc(item.providerMessageId) + '</small>' : '');
-        return '<tr><td>' + fmtDate(item.timestamp) + '</td><td><strong>' + esc(item.recipient || '-') + '</strong>' + (item.residentName ? '<br/><small style="color:var(--text-muted);">' + esc(item.residentName) + '</small>' : '') + '</td><td>' + esc(item.type || 'SMS') + '</td><td style="max-width:300px;font-size:.72rem;">' + esc(item.message || '') + '</td><td><span class="ba ' + meta.cls + '">' + esc(meta.label) + '</span>' + errNote + '</td></tr>';
-      }).join('');
+        var canCheck = !!(item.providerMessageId && (item.status === 'queued_opensms' || item.status === 'processing_opensms'));
+        var checkBtn = canCheck
+          ? ' <button type="button" class="tbn" data-act="refreshSms" data-id="' + esc(item.id) + '" data-mid="' + esc(item.providerMessageId) + '" style="font-size:.62rem;padding:2px 6px;margin-left:4px;" title="Check delivery status on OpenSMS">↻</button>'
+          : '';
+        var errNote = item.error ? '<br/><small style="color:#a93226;">' + esc(item.error) + '</small>' : (item.providerMessageId ? '<br/><small style="color:var(--text-muted);">ID: ' + esc(item.providerMessageId) + (item.providerStatus ? ' · ' + esc(item.providerStatus) : '') + '</small>' : '');
+        return '<tr><td>' + fmtDate(item.timestamp) + '</td><td><strong>' + esc(item.recipient || '-') + '</strong>' + (item.residentName ? '<br/><small style="color:var(--text-muted);">' + esc(item.residentName) + '</small>' : '') + '</td><td>' + esc(item.type || 'SMS') + '</td><td style="max-width:300px;font-size:.72rem;">' + esc(item.message || '') + '</td><td><span class="ba ' + meta.cls + '">' + esc(meta.label) + '</span>' + checkBtn + errNote + '</td></tr>';
+      }).join('') : '<tr class="es"><td colspan="5">No SMS notifications logged yet.</td></tr>';
+
+      pairs.forEach(function (pair) {
+        if (pair.badge) pair.badge.textContent = allSmsLogs.length + ' logged';
+        if (pair.tbody) pair.tbody.innerHTML = rowsHtml;
+      });
     }
 
-    if (isAdmin) refreshSmsGatewayStatus();
+    function refreshQueuedSmsStatuses(targets) {
+      if (typeof refreshOpenSmsStatus !== 'function') return Promise.resolve();
+      var list = (targets || allSmsLogs.filter(function (x) {
+        return x && x.providerMessageId && (x.status === 'queued_opensms' || x.status === 'processing_opensms');
+      })).slice(0, 15);
+      if (!list.length) return Promise.resolve({ checked: 0 });
+      var p = Promise.resolve(), checked = 0;
+      list.forEach(function (item) {
+        p = p.then(function () {
+          return refreshOpenSmsStatus(item.id, item.providerMessageId).then(function (res) {
+            if (res && res.ok) {
+              checked++;
+              var cur = allSmsLogs.find(function (x) { return x && x.id === item.id; });
+              if (cur) {
+                cur.status = res.status || cur.status;
+                if (res.providerStatus) cur.providerStatus = res.providerStatus;
+                if (res.error !== undefined) cur.error = res.error;
+              }
+            }
+          }).catch(function () {});
+        });
+      });
+      return p.then(function () {
+        renderSmsLogs();
+        return { checked: checked };
+      });
+    }
+
+    // ── Targeted SMS Blast (OpenSMS Broadcast) ────────────────
+    var smsBlastActiveEvent = null;
+    var smsBlastRunning = false;
+    var smsBlastCancelFlag = false;
+
+    function populateSmsBlastSitios(purokVal) {
+      var sel = $('smsBlastSitio');
+      if (!sel) return;
+      var list = (!purokVal || purokVal === 'all')
+        ? (typeof allSitioOptions === 'function' ? allSitioOptions() : [])
+        : (typeof sitiosForPurok === 'function' ? sitiosForPurok(purokVal) : []);
+      var prev = sel.value || 'all';
+      sel.innerHTML = '<option value="all">All Sitios</option>' +
+        list.map(function (st) { return '<option value="' + esc(st) + '">' + esc(st) + '</option>'; }).join('');
+      sel.value = (prev === 'all' || list.indexOf(prev) !== -1) ? prev : 'all';
+    }
+
+    function renderSmsBlastEventOptions() {
+      var sel = $('smsBlastEventSel');
+      if (!sel) return;
+      var prev = sel.value || '';
+      var evs = (allEvents || []).filter(function (e) { return e && (e.status === 'upcoming' || e.status === 'ongoing'); });
+      sel.innerHTML = '<option value="">— Custom Filter / Manual Message —</option>' +
+        evs.map(function (e) {
+          return '<option value="' + esc(e.id) + '">' + esc(e.title) + ' (' + esc(e.eventDate || '') + ' · ' + esc(e.targetPurok || 'all') + ')</option>';
+        }).join('');
+      if (prev && evs.some(function (e) { return e.id === prev; })) sel.value = prev;
+    }
+
+    function computeCurrentBlastAudience() {
+      if (typeof getSmsBlastRecipients !== 'function') {
+        return { recipients: [], matchedHouseholds: 0, skippedNoPhone: 0, skippedDuplicate: 0 };
+      }
+      var status = ($('smsBlastStatus') && $('smsBlastStatus').value) || 'eligible';
+      var purok = ($('smsBlastPurok') && $('smsBlastPurok').value) || 'all';
+      var sitio = ($('smsBlastSitio') && $('smsBlastSitio').value) || 'all';
+      var group = ($('smsBlastGroup') && $('smsBlastGroup').value) || 'all';
+      if (smsBlastActiveEvent) {
+        if (purok === 'all' && smsBlastActiveEvent.targetPurok && smsBlastActiveEvent.targetPurok !== 'all') purok = smsBlastActiveEvent.targetPurok;
+        if (sitio === 'all' && smsBlastActiveEvent.targetSitio && smsBlastActiveEvent.targetSitio !== 'all') sitio = smsBlastActiveEvent.targetSitio;
+        if (group === 'all' && smsBlastActiveEvent.targetGroup && smsBlastActiveEvent.targetGroup !== 'all') group = smsBlastActiveEvent.targetGroup;
+      }
+      return getSmsBlastRecipients(allResidents, { status: status, purok: purok, sitio: sitio, group: group });
+    }
+
+    function renderSmsBlastAudience() {
+      var countBox = $('smsBlastCountBox'), badge = $('smsBlastMatchedBadge'), sendBtn = $('smsBlastSendBtn'), previewList = $('smsBlastPreviewList');
+      if (!countBox) return { recipients: [] };
+      var res = computeCurrentBlastAudience();
+      var n = res.recipients.length;
+      if (badge) badge.textContent = n + ' recipient' + (n === 1 ? '' : 's');
+      var skipNotes = [];
+      if (res.skippedNoPhone) skipNotes.push(res.skippedNoPhone + ' no/invalid mobile');
+      if (res.skippedDuplicate) skipNotes.push(res.skippedDuplicate + ' shared/duplicate number');
+      countBox.textContent = res.matchedHouseholds + ' household' + (res.matchedHouseholds === 1 ? '' : 's') + ' matched · ' + n + ' unique valid PH mobile number' + (n === 1 ? '' : 's') + (skipNotes.length ? ' (' + skipNotes.join(', ') + ' skipped)' : '');
+      if (sendBtn && !smsBlastRunning) {
+        sendBtn.textContent = 'Send SMS Blast (' + n + ' recipient' + (n === 1 ? '' : 's') + ')';
+        sendBtn.disabled = n === 0;
+      }
+      if (previewList) {
+        previewList.innerHTML = n
+          ? res.recipients.slice(0, 60).map(function (r) {
+              return '<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #f0f5ea;"><span><strong>' + esc(r.name) + '</strong> <small style="color:var(--text-muted);">(' + esc([r.purok, r.sitio].filter(Boolean).join(' · ') || 'Sta. Fe') + ')</small></span><span style="font-weight:700;color:var(--g2);">' + esc(r.contact) + '</span></div>';
+            }).join('') + (n > 60 ? '<div style="padding-top:5px;color:var(--text-muted);font-style:italic;">...and ' + (n - 60) + ' more recipients</div>' : '')
+          : '<span style="color:var(--text-muted);font-style:italic;">No matching households with valid PH mobile numbers.</span>';
+      }
+      return res;
+    }
+
+    function updateSmsBlastCharCount() {
+      var msgEl = $('smsBlastMsg'), cntEl = $('smsBlastCharCount');
+      if (!msgEl || !cntEl) return;
+      var len = msgEl.value.length;
+      var segs = len <= 160 ? 1 : Math.ceil(len / 153);
+      cntEl.textContent = len + ' / 480 characters · ' + segs + ' SMS segment' + (segs === 1 ? '' : 's');
+    }
+
+    function applyEventToSmsBlast(ev) {
+      if (!ev) return;
+      smsBlastActiveEvent = ev;
+      if ($('smsBlastStatus')) $('smsBlastStatus').value = 'eligible';
+      var tp = ev.targetPurok || 'all';
+      var pkSingle = (tp !== 'all' && tp.indexOf(',') === -1) ? tp : 'all';
+      if ($('smsBlastPurok')) $('smsBlastPurok').value = pkSingle;
+      populateSmsBlastSitios(pkSingle);
+      var ts = ev.targetSitio || 'all';
+      var stSingle = (ts !== 'all' && ts.indexOf(',') === -1) ? ts : 'all';
+      if ($('smsBlastSitio')) $('smsBlastSitio').value = stSingle;
+      var tg = ev.targetGroup || 'all';
+      var gpSingle = (tg !== 'all' && tg.indexOf(',') === -1) ? tg : 'all';
+      if ($('smsBlastGroup')) $('smsBlastGroup').value = gpSingle;
+      if ($('smsBlastMsg') && typeof formatSmsBody === 'function') {
+        $('smsBlastMsg').value = formatSmsBody('EVENT', {
+          title: ev.title,
+          when: fmtEventDate(ev.eventDate, ev.eventTime),
+          location: ev.location || 'Barangay Sta. Fe'
+        });
+        updateSmsBlastCharCount();
+      }
+      renderSmsBlastAudience();
+    }
+
+    if (isAdmin) {
+      refreshSmsGatewayStatus();
+      populateSmsBlastSitios('all');
+    }
+
+    if ($('smsGatewayRecheckBtn')) $('smsGatewayRecheckBtn').addEventListener('click', refreshSmsGatewayStatus);
+    if ($('smsRefreshAllBtn')) $('smsRefreshAllBtn').addEventListener('click', function () {
+      var b = this; b.disabled = true; b.textContent = 'Checking...';
+      refreshQueuedSmsStatuses().then(function () { b.disabled = false; b.textContent = '↻ Refresh Delivery Status'; });
+    });
+    if ($('smsPendingRefreshBtn')) $('smsPendingRefreshBtn').addEventListener('click', function () {
+      var b = this; b.disabled = true; b.textContent = 'Checking...';
+      refreshQueuedSmsStatuses().then(function () { b.disabled = false; b.textContent = '↻ Refresh Status'; });
+    });
+
+    if ($('smsBlastEventSel')) {
+      $('smsBlastEventSel').addEventListener('change', function () {
+        var evId = this.value;
+        var ev = evId ? allEvents.find(function (x) { return x.id === evId; }) : null;
+        if (ev) {
+          applyEventToSmsBlast(ev);
+        } else {
+          smsBlastActiveEvent = null;
+          renderSmsBlastAudience();
+        }
+      });
+    }
+    if ($('smsBlastPurok')) {
+      $('smsBlastPurok').addEventListener('change', function () {
+        smsBlastActiveEvent = null;
+        populateSmsBlastSitios(this.value);
+        renderSmsBlastAudience();
+      });
+    }
+    ['smsBlastStatus', 'smsBlastSitio', 'smsBlastGroup'].forEach(function (id) {
+      if ($(id)) $(id).addEventListener('change', function () {
+        if (id !== 'smsBlastStatus') smsBlastActiveEvent = null;
+        renderSmsBlastAudience();
+      });
+    });
+    if ($('smsBlastPreviewToggle')) {
+      $('smsBlastPreviewToggle').addEventListener('click', function () {
+        var w = $('smsBlastPreviewWrap');
+        if (!w) return;
+        var open = w.style.display === 'none' || !w.style.display;
+        w.style.display = open ? 'block' : 'none';
+        this.textContent = open ? 'Hide Recipients' : 'Preview Recipients';
+      });
+    }
+    if ($('smsBlastMsg')) {
+      $('smsBlastMsg').addEventListener('input', updateSmsBlastCharCount);
+      updateSmsBlastCharCount();
+    }
+    document.querySelectorAll('.sms-tpl-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tpl = btn.dataset.tpl;
+        var templates = {
+          schedule: 'Barangay Sta. Fe ReliefTrack: Magandang araw! May nakatakdang pamamahagi ng ayuda sa Barangay Hall. Pakidala ang inyong Official QR Pass at Valid ID.',
+          verify: 'Barangay Sta. Fe ReliefTrack: Paalala sa mga residenteng nagrehistro: paki-check ang inyong ID verification status sa portal o magsadya sa Barangay Hall.',
+          advisory: 'Barangay Sta. Fe Advisory: Magandang araw mga ka-barangay! Pinapayuhan ang lahat na mag-ingat at antabayanan ang mga opisyal na anunsyo ng Barangay.'
+        };
+        if ($('smsBlastMsg') && templates[tpl]) {
+          $('smsBlastMsg').value = templates[tpl];
+          updateSmsBlastCharCount();
+        }
+      });
+    });
+    if ($('smsBlastCancelBtn')) {
+      $('smsBlastCancelBtn').addEventListener('click', function () {
+        smsBlastCancelFlag = true;
+      });
+    }
+    if ($('smsBlastSendBtn')) {
+      $('smsBlastSendBtn').addEventListener('click', function () {
+        if (smsBlastRunning) return;
+        var msg = ($('smsBlastMsg') && $('smsBlastMsg').value || '').trim();
+        if (!msg) return alert('Please enter an SMS message before sending.');
+        var aud = computeCurrentBlastAudience();
+        var targets = aud.recipients || [];
+        if (!targets.length) return alert('No matching households with valid PH mobile numbers.');
+        var evSel = $('smsBlastEventSel') && $('smsBlastEventSel').value;
+        var blastType = evSel ? 'EVENT_BLAST' : 'BLAST';
+        if (!confirm('Send SMS Blast via OpenSMS to ' + targets.length + ' unique Philippine mobile number(s)?')) return;
+
+        smsBlastRunning = true;
+        smsBlastCancelFlag = false;
+        var sendBtn = $('smsBlastSendBtn'), cancelBtn = $('smsBlastCancelBtn');
+        var progWrap = $('smsBlastProgressWrap'), progBar = $('smsBlastProgressBar'), stEl = $('smsBlastProgressText');
+        if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = 'Sending Blast...'; }
+        if (cancelBtn) cancelBtn.style.display = 'inline-block';
+        if (progWrap) progWrap.style.display = 'block';
+        if (progBar) progBar.style.width = '0%';
+
+        var isJsDom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
+        var paceMs = (!isJsDom && isSmsGatewayConfigured()) ? 1100 : 0;
+        var sentCount = 0, failCount = 0;
+
+        var chain = Promise.resolve();
+        targets.forEach(function (rec, idx) {
+          chain = chain.then(function () {
+            if (smsBlastCancelFlag) return;
+            if (stEl) stEl.textContent = 'Sending ' + (idx + 1) + ' of ' + targets.length + ' (' + rec.contact + ')...';
+            return triggerSmsNotification(rec.contact, blastType, {
+              message: msg,
+              residentId: rec.id,
+              name: rec.name,
+              eventId: evSel || ''
+            }).then(function (res) {
+              if (res && (res.status === 'queued_opensms' || res.status === 'sent_opensms' || res.status === 'sent_simulated')) {
+                sentCount++;
+              } else {
+                failCount++;
+              }
+              if (res && res.smsId) {
+                var entry = {
+                  id: res.smsId,
+                  recipient: res.to || rec.contact,
+                  residentName: rec.name,
+                  type: blastType,
+                  message: msg,
+                  status: res.status || 'sent_simulated',
+                  providerMessageId: res.providerMessageId || '',
+                  providerStatus: res.providerStatus || '',
+                  error: res.error || '',
+                  timestamp: Date.now()
+                };
+                allSmsLogs = [entry].concat(allSmsLogs.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 60);
+                renderSmsLogs();
+              }
+              if (progBar) progBar.style.width = Math.round(((idx + 1) / targets.length) * 100) + '%';
+              if (paceMs > 0 && idx < targets.length - 1 && !smsBlastCancelFlag) {
+                return new Promise(function (resolve) { setTimeout(resolve, paceMs); });
+              }
+            }).catch(function () { failCount++; });
+          });
+        });
+
+        chain.then(function () {
+          smsBlastRunning = false;
+          if (cancelBtn) cancelBtn.style.display = 'none';
+          if (sendBtn) { sendBtn.disabled = false; }
+          renderSmsBlastAudience();
+          if (stEl) {
+            stEl.textContent = (smsBlastCancelFlag ? 'Stopped: ' : 'Completed: ') + sentCount + ' queued/logged, ' + failCount + ' failed out of ' + targets.length + '.';
+          }
+        });
+      });
+    }
+
     if ($('smsTestBtn')) {
       $('smsTestBtn').addEventListener('click', function () {
         var phoneEl = $('smsTestPhone'), msgEl = $('smsTestMsg'), stEl = $('smsTestStatus'), btn = $('smsTestBtn');
@@ -526,10 +830,11 @@
               message: msg,
               status: res.status || 'sent_simulated',
               providerMessageId: res.providerMessageId || '',
+              providerStatus: res.providerStatus || '',
               error: res.error || '',
               timestamp: Date.now()
             };
-            allSmsLogs = [entry].concat(allSmsLogs.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 40);
+            allSmsLogs = [entry].concat(allSmsLogs.filter(function (x) { return x && x.id !== entry.id; })).slice(0, 60);
             renderSmsLogs();
           }
           if (!stEl) return;
@@ -987,6 +1292,31 @@
         return run('Updating password...', function () { return resetStaffPassword(id, np); }, function () { alert('Password updated for ' + t.dataset.name); });
       }
       if (act === 'releaseOrphan') return run('Releasing...', function () { return releaseOrphan(id, t.dataset.key, t.dataset.name, parseInt(t.dataset.qty, 10)); }, renderOrphans);
+      if (act === 'refreshSms') {
+        var mid = t.dataset.mid;
+        if (!id || !mid) return;
+        t.disabled = true; t.textContent = '...';
+        return refreshQueuedSmsStatuses([{ id: id, providerMessageId: mid }]).then(function () { t.disabled = false; });
+      }
+      if (act === 'smsEvent') {
+        var evObj = allEvents.find(function (x) { return x.id === id; }); if (!evObj) return;
+        showSection('sms');
+        if ($('smsBlastEventSel')) $('smsBlastEventSel').value = evObj.id;
+        applyEventToSmsBlast(evObj);
+        return;
+      }
+      if (act === 'smsAnn') {
+        var annObj = allAnnouncements.find(function (x) { return x.id === id; }); if (!annObj) return;
+        showSection('sms');
+        smsBlastActiveEvent = null;
+        if ($('smsBlastEventSel')) $('smsBlastEventSel').value = '';
+        if ($('smsBlastMsg') && typeof formatSmsBody === 'function') {
+          $('smsBlastMsg').value = formatSmsBody('ANNOUNCEMENT', { title: annObj.title, body: annObj.body });
+          updateSmsBlastCharCount();
+        }
+        renderSmsBlastAudience();
+        return;
+      }
     });
     document.addEventListener('change', function (e) {
       var t = e.target;
@@ -1014,6 +1344,15 @@
         bulkBtn.disabled = false;
         if (!r.approved && !r.skipped) return alert('No residents were approved — nobody was pending any more (someone may have just processed them).');
         alert('✅ Success: ' + r.approved + ' resident' + (r.approved === 1 ? '' : 's') + ' approved.' + (r.skipped ? '\n' + r.skipped + ' skipped because their ID is not verified yet.' : ''));
+        if (r.approved > 0 && Array.isArray(r.approvedResidents) && r.approvedResidents.length && isSmsGatewayConfigured()) {
+          var smsChain = Promise.resolve();
+          r.approvedResidents.forEach(function (resObj) {
+            if (!resObj || !resObj.contact) return;
+            smsChain = smsChain.then(function () {
+              return triggerSmsNotification(resObj.contact, 'APPROVAL', { name: resObj.name, purok: resObj.purok, residentId: resObj.id }).catch(function () {});
+            });
+          });
+        }
       });
       setTimeout(function () { bulkBtn.disabled = false; }, 15000);   // never leave the button locked if a request hangs
     });
@@ -1531,6 +1870,7 @@
         function sb(st, label, style) { return '<button class="tbn mk" data-act="evtStatus" data-id="' + esc(e.id) + '" data-status="' + st + '"' + (style ? ' style="' + style + '"' : '') + '>' + label + '</button> '; }
         if (e.status === 'upcoming') b += sb('ongoing', 'Start') + sb('completed', 'Done', 'background:#e8e8e8;color:#555;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
         if (e.status === 'ongoing')  b += sb('completed', 'Complete', 'background:#d4f4e0;color:#0e7a35;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
+        if (isAdmin && (e.status === 'upcoming' || e.status === 'ongoing')) b += actBtn('smsEvent', e.id, '📲 SMS', 'background:#e8f5e0;color:#1e7a38;font-weight:700;') + ' ';
         b += actBtn('editEvt', e.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + actBtn('delEvt', e.id, 'Delete', '', 'dl');
         var rationLbl = e.rationingMode === 'tiered' ? 'Base 1x pack (Family tiers 1-3: 1x, 4-6: 2x, 7+: 3x): ' : 'Per household (1x): ';
         var items = e.items ? '<div style="font-size:.72rem;color:var(--g3);font-weight:700;margin-bottom:6px;">' + rationLbl + Object.keys(e.items).map(function (k) { return esc(e.items[k].name) + ' ×' + e.items[k].qty + ' ' + esc(e.items[k].unit); }).join(', ') + '</div>' : '';
@@ -1594,7 +1934,7 @@
           '<div style="font-size:.76rem;color:var(--text-mid);margin-top:4px;line-height:1.5;">' + esc(a.body) + '</div>' +
           imgHtml +
           '<div style="font-size:.65rem;color:var(--text-muted);margin-top:5px;">Posted by ' + esc(a.postedBy) + ' · ' + fmtDate(a.createdAt) + '</div></div>' +
-          '<div style="white-space:nowrap;">' + actBtn('editAnn', a.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('delAnn', a.id, 'Delete', '', 'dl') + '</div></div></div>';
+          '<div style="white-space:nowrap;">' + (isAdmin ? actBtn('smsAnn', a.id, '📲 SMS', 'background:#e8f5e0;color:#1e7a38;font-weight:700;') + ' ' : '') + actBtn('editAnn', a.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('delAnn', a.id, 'Delete', '', 'dl') + '</div></div></div>';
       }).join('');
     }
 

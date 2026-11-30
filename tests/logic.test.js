@@ -587,6 +587,40 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     const bounded = run("(function(){ var mockC = { width: 856, height: 540, toDataURL: function(m, q){ return q > 0.5 ? 'x'.repeat(280000) : 'x'.repeat(120000); } }; return canvasToBoundedJpeg(mockC, 0.72, 235000); })()");
     assert.ok(bounded.length <= 235000);
   });
+
+  await t('OpenSMS helpers: mapOpenSmsStatus, getSmsBlastRecipients deduplication/filtering, and EVENT/ANNOUNCEMENT templates', () => {
+    const { run } = load();
+
+    assert.strictEqual(run("mapOpenSmsStatus('pending')"), 'queued_opensms');
+    assert.strictEqual(run("mapOpenSmsStatus('processing')"), 'processing_opensms');
+    assert.strictEqual(run("mapOpenSmsStatus('sent')"), 'sent_opensms');
+    assert.strictEqual(run("mapOpenSmsStatus('delivered')"), 'sent_opensms');
+    assert.strictEqual(run("mapOpenSmsStatus('failed')"), 'failed');
+
+    const sampleRes = [
+      { id: 'r1', name: 'Juan P1', contact: '09171110001', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityTags: 'senior', eligible: true },
+      { id: 'r2', name: 'Maria P1 Dup', contact: '+639171110001', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityTags: 'senior,pwd', eligible: true },
+      { id: 'r3', name: 'Pedro P1 BadPhone', contact: '123', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityTags: 'senior', eligible: true },
+      { id: 'r4', name: 'Ana P3', contact: '9172220002', purok: 'Purok 3', sitio: 'Sitio Ilong', vulnerabilityTags: '4ps', eligible: true },
+      { id: 'r5', name: 'Lito Pending', contact: '09173330003', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityTags: 'pwd', eligible: false },
+      { id: 'r6', name: 'Revoked User', contact: '09174440004', purok: 'Purok 1', sitio: 'Sitio Oit', vulnerabilityTags: 'senior', eligible: true, revoked: true }
+    ];
+    const audP1 = run("getSmsBlastRecipients(" + JSON.stringify(sampleRes) + ", { status: 'eligible', purok: 'Purok 1', sitio: 'Sitio Oit', group: 'senior' })");
+    assert.strictEqual(audP1.matchedHouseholds, 3);
+    assert.strictEqual(audP1.recipients.length, 1);
+    assert.strictEqual(audP1.recipients[0].contact, '+639171110001');
+    assert.strictEqual(audP1.skippedDuplicate, 1);
+    assert.strictEqual(audP1.skippedNoPhone, 1);
+
+    const audPending = run("getSmsBlastRecipients(" + JSON.stringify(sampleRes) + ", { status: 'pending', purok: 'all', sitio: 'all', group: 'all' })");
+    assert.strictEqual(audPending.recipients.length, 1);
+    assert.strictEqual(audPending.recipients[0].contact, '+639173330003');
+
+    const evBody = run("formatSmsBody('EVENT', { title: 'Food Pack', when: '2026-12-05 08:00', location: 'Brgy Hall' })");
+    assert.ok(evBody.includes('Food Pack') && evBody.includes('2026-12-05 08:00') && evBody.includes('Brgy Hall'));
+    const annBody = run("formatSmsBody('ANNOUNCEMENT', { title: 'Advisory', body: 'Dalhin ang QR Pass.' })");
+    assert.ok(annBody.includes('Advisory') && annBody.includes('Dalhin ang QR Pass.'));
+  });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

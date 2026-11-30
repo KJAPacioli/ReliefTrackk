@@ -1,0 +1,8 @@
+{
+  "name": "relieftrack-stafe",
+  "private": true,
+  "scripts": {
+    "dev": "node dev-server.js",
+    "test": "npm --prefix tests test"
+  }
+}

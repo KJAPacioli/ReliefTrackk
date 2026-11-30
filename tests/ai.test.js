@@ -347,5 +347,68 @@ function makeEnv(o) {
     assert.strictEqual(rateRes.code, 429);
     assert.strictEqual(rateRes.body.code, 'resource-exhausted');
   });
+  await t('api/send-sms: forwards optional deviceId/simSlot and serves admin-guarded GET ?messageId delivery status with key redaction', async () => {
+    const smsMod = require('../api/send-sms');
+    const seed = SEED();
+    const smsCalls = [];
+    let statusFail = false;
+    let curKey = 'opensms_secret_route_777';
+    const handler = smsMod.createSmsHandler({
+      getApiKey: () => curKey,
+      getDeviceId: () => 'dev_android_dito',
+      getSimSlot: () => 1,
+      now: () => NOW,
+      hourlyLimit: 10,
+      dailyCap: 50,
+      verifyToken: async (tok) => (tok === 'tok_admin' ? 'uid_admin' : tok === 'tok_staff' ? 'uid_staff' : null),
+      getStaff: async (uid) => seed.staff[uid] || null,
+      fetch: async (url, init) => {
+        smsCalls.push({ url, init });
+        if ((init && init.method) === 'GET') {
+          if (statusFail) return { ok: false, status: 502, json: async () => ({ error: 'Bad key ' + curKey }) };
+          return { ok: true, status: 200, json: async () => ({ id: 'msg_status_42', status: 'sent', sentAt: '2026-12-01T08:00:05Z' }) };
+        }
+        return { ok: true, status: 202, json: async () => ({ id: 'msg_status_42', status: 'pending' }) };
+      }
+    });
+    const mkRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+
+    const healthRes = mkRes();
+    await handler({ method: 'GET', headers: {}, query: {} }, healthRes);
+    assert.strictEqual(healthRes.code, 200);
+    assert.strictEqual(healthRes.body.hasDeviceId, true);
+    assert.strictEqual(healthRes.body.simSlot, 1);
+
+    const routeRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { to: '+639171234567', message: 'Brgy alert' } }, routeRes);
+    assert.strictEqual(routeRes.code, 200);
+    assert.deepStrictEqual(JSON.parse(smsCalls[0].init.body), { to: '+639171234567', message: 'Brgy alert', deviceId: 'dev_android_dito', simSlot: 1 });
+
+    const unauthGet = mkRes();
+    await handler({ method: 'GET', headers: {}, query: { messageId: 'msg_status_42' } }, unauthGet);
+    assert.strictEqual(unauthGet.code, 401);
+
+    const staffGet = mkRes();
+    await handler({ method: 'GET', headers: { authorization: 'Bearer tok_staff' }, query: { messageId: 'msg_status_42' } }, staffGet);
+    assert.strictEqual(staffGet.code, 403);
+
+    const badIdGet = mkRes();
+    await handler({ method: 'GET', headers: { authorization: 'Bearer tok_admin' }, query: { messageId: '../secret' } }, badIdGet);
+    assert.strictEqual(badIdGet.code, 400);
+
+    const okGet = mkRes();
+    await handler({ method: 'GET', headers: { authorization: 'Bearer tok_admin' }, query: { messageId: 'msg_status_42' } }, okGet);
+    assert.strictEqual(okGet.code, 200);
+    assert.strictEqual(okGet.body.providerMessageId, 'msg_status_42');
+    assert.strictEqual(okGet.body.providerStatus, 'sent');
+    assert.strictEqual(smsCalls[1].url, 'https://opensms.dev/api/v1/messages/msg_status_42');
+    assert.strictEqual(smsCalls[1].init.headers.Authorization, 'Bearer opensms_secret_route_777');
+
+    statusFail = true;
+    const errGet = mkRes();
+    await handler({ method: 'GET', headers: { authorization: 'Bearer tok_admin' }, query: { messageId: 'msg_status_42' } }, errGet);
+    assert.strictEqual(errGet.code, 502);
+    assert.ok(!JSON.stringify(errGet.body).includes('opensms_secret_route_777'));
+  });
   console.log('\n' + passed + ' passed, ' + failed + ' failed'); process.exit(failed ? 1 : 0);
 })();

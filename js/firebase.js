@@ -1050,14 +1050,21 @@ function isSmsGatewayConfigured() {
   return !!(typeof window !== 'undefined' && window.__rtSmsService && window.__rtSmsService.configured);
 }
 function checkSmsServiceStatus() {
-  var fallback = { configured: false, provider: 'none' };
+  var fallback = { configured: false, provider: 'none', hasDeviceId: false, simSlot: null, hourlyLimit: 120, dailyCap: 500 };
   if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '')) {
     return Promise.resolve(fallback);
   }
   return fetch('/api/send-sms', { method: 'GET' }).then(function (r) {
     if (!r.ok) { window.__rtSmsService = fallback; return fallback; }
     return r.json().then(function (j) {
-      var st = { configured: !!(j && j.configured), provider: (j && j.provider) || 'opensms' };
+      var st = {
+        configured: !!(j && j.configured),
+        provider: (j && j.provider) || 'opensms',
+        hasDeviceId: !!(j && j.hasDeviceId),
+        simSlot: (j && j.simSlot !== undefined) ? j.simSlot : null,
+        hourlyLimit: (j && j.hourlyLimit) || 120,
+        dailyCap: (j && j.dailyCap) || 500
+      };
       window.__rtSmsService = st;
       return st;
     });
@@ -1065,7 +1072,7 @@ function checkSmsServiceStatus() {
 }
 function onSmsNotificationsChange(cb, errCb) {
   var baseRef = db.ref('smsNotifications');
-  var q = (typeof baseRef.limitToLast === 'function') ? baseRef.limitToLast(40) : baseRef;
+  var q = (typeof baseRef.limitToLast === 'function') ? baseRef.limitToLast(60) : baseRef;
   if (!q || typeof q.on !== 'function') q = baseRef;
   return listen(q, function (s) {
     return snapToList(s).sort(function (a, b) {
@@ -1083,6 +1090,17 @@ function formatSmsBody(type, details) {
   if (type === 'REJECTION') {
     var reason = (details && details.reason) ? clean(details.reason, 180) : 'Kailangan ng malinaw na dokumento';
     return 'Barangay Sta. Fe ReliefTrack: Paalala para kay ' + name + '. Hindi na-aprubahan ang inyong ID dahil sa: ' + reason + '. Mangyaring magsumite muli sa Find My QR o magsadya sa Barangay Hall.';
+  }
+  if (type === 'EVENT' && !(details && details.message)) {
+    var evTitle = clean((details && details.title) || 'Relief Event', 100);
+    var evWhen = clean((details && details.when) || '', 60);
+    var evLoc = clean((details && details.location) || 'Barangay Sta. Fe', 80);
+    return clean('Barangay Sta. Fe ReliefTrack: Paalala para sa "' + evTitle + '"' + (evWhen ? ' sa ' + evWhen : '') + ' sa ' + evLoc + '. Dalhin ang inyong Official QR Pass.', 480);
+  }
+  if (type === 'ANNOUNCEMENT' && !(details && details.message)) {
+    var aTitle = clean((details && details.title) || 'Announcement', 100);
+    var aBody = clean((details && details.body) || '', 340);
+    return clean('Barangay Sta. Fe: ' + aTitle + (aBody ? ' - ' + aBody : ''), 480);
   }
   return clean((details && details.message) || 'Barangay Sta. Fe ReliefTrack Notification', 480);
 }
@@ -1110,6 +1128,7 @@ function triggerSmsNotification(phone, type, details) {
   };
   if (details && details.residentId) record.residentId = clean(details.residentId, 60);
   if (details && details.name) record.residentName = clean(details.name, 120);
+  if (details && details.eventId) record.eventId = clean(details.eventId, 60);
 
   var writeInit;
   try {
@@ -1128,16 +1147,21 @@ function triggerSmsNotification(phone, type, details) {
     return auth.currentUser.getIdToken();
   }).then(function (idToken) {
     if (!idToken) throw fail('unauthenticated', 'Sign in with Firebase Auth as admin to send SMS.');
+    var bodyPayload = {
+      to: e164,
+      message: msg,
+      type: record.type,
+      residentId: record.residentId || '',
+      residentName: record.residentName || ''
+    };
+    if (details && details.deviceId) bodyPayload.deviceId = clean(details.deviceId, 100);
+    if (details && details.simSlot !== undefined && details.simSlot !== null && details.simSlot !== '') {
+      bodyPayload.simSlot = details.simSlot;
+    }
     return fetch('/api/send-sms', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
-      body: JSON.stringify({
-        to: e164,
-        message: msg,
-        type: record.type,
-        residentId: record.residentId || '',
-        residentName: record.residentName || ''
-      })
+      body: JSON.stringify(bodyPayload)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         return { ok: r.ok, httpStatus: r.status, data: data || {} };
@@ -1145,12 +1169,14 @@ function triggerSmsNotification(phone, type, details) {
     });
   }).then(function (resp) {
     var d = resp.data || {};
-    var nextStatus = d.sent ? 'queued_opensms' : (d.status === 'not_configured' ? 'not_configured' : 'failed');
+    var nextStatus = (resp.ok && d.sent) ? 'queued_opensms' : (d.status === 'not_configured' ? 'not_configured' : 'failed');
     var patch = { status: nextStatus, provider: 'opensms', updatedAt: SERVER_TS };
     if (d.providerMessageId) patch.providerMessageId = clean(d.providerMessageId, 100);
     if (d.providerStatus) patch.providerStatus = clean(d.providerStatus, 40);
-    if (!d.sent && d.error) patch.error = clean(d.error, 200);
-    if (nextStatus === 'queued_opensms') window.__rtSmsService = { configured: true, provider: 'opensms' };
+    if ((!resp.ok || !d.sent) && d.error) patch.error = clean(d.error, 200);
+    if (nextStatus === 'queued_opensms') {
+      window.__rtSmsService = Object.assign({}, window.__rtSmsService || {}, { configured: true, provider: 'opensms' });
+    }
     try {
       return db.ref('smsNotifications/' + smsId).update(patch).catch(function () {}).then(function () {
         return { smsId: smsId, status: nextStatus, provider: 'opensms', providerMessageId: patch.providerMessageId || '', providerStatus: patch.providerStatus || '', error: patch.error || '', to: recipient };
@@ -1168,6 +1194,104 @@ function triggerSmsNotification(phone, type, details) {
       return { smsId: smsId, status: 'failed', provider: 'opensms', error: errMsg, to: recipient };
     }
   });
+}
+
+function mapOpenSmsStatus(providerStatus) {
+  var st = String(providerStatus || '').toLowerCase().trim();
+  if (st === 'sent' || st === 'delivered') return 'sent_opensms';
+  if (st === 'processing' || st === 'claimed') return 'processing_opensms';
+  if (st === 'failed' || st === 'error') return 'failed';
+  return 'queued_opensms';
+}
+
+function refreshOpenSmsStatus(smsId, providerMessageId) {
+  if (!smsId || !providerMessageId) return Promise.reject(fail('invalid-argument', 'Missing SMS message reference.'));
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '') || !auth || !auth.currentUser || typeof auth.currentUser.getIdToken !== 'function') {
+    return Promise.resolve({ smsId: smsId, providerMessageId: providerMessageId, status: 'queued_opensms', providerStatus: 'pending', skipped: true });
+  }
+  return auth.currentUser.getIdToken().then(function (idToken) {
+    if (!idToken) throw fail('unauthenticated', 'Sign in with Firebase Auth as admin to refresh SMS status.');
+    return fetch('/api/send-sms?messageId=' + encodeURIComponent(providerMessageId), {
+      method: 'GET',
+      headers: { 'Authorization': 'Bearer ' + idToken }
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, data: d || {} }; });
+    });
+  }).then(function (resp) {
+    var d = resp.data || {};
+    if (!resp.ok) {
+      var errTxt = clean(d.error || 'Could not query OpenSMS status.', 200);
+      return { smsId: smsId, providerMessageId: providerMessageId, status: 'queued_opensms', error: errTxt, ok: false };
+    }
+    if (d.status === 'not_configured') {
+      return { smsId: smsId, providerMessageId: providerMessageId, status: 'not_configured', configured: false, ok: true };
+    }
+    var pStatus = clean(d.providerStatus || 'pending', 40).toLowerCase();
+    var nextStatus = mapOpenSmsStatus(pStatus);
+    var patch = { status: nextStatus, providerStatus: pStatus, updatedAt: SERVER_TS };
+    if (nextStatus === 'failed' && d.error) patch.error = clean(d.error, 200);
+    else if (nextStatus !== 'failed') patch.error = '';
+    return db.ref('smsNotifications/' + smsId).update(patch).catch(function () {}).then(function () {
+      return { smsId: smsId, providerMessageId: providerMessageId, providerStatus: pStatus, status: nextStatus, error: patch.error || '', ok: true };
+    });
+  });
+}
+
+function getSmsBlastRecipients(residents, opts) {
+  opts = opts || {};
+  var statusMode = opts.status || 'eligible';
+  var purokFilter = opts.purok || 'all';
+  var sitioFilter = opts.sitio || 'all';
+  var groupFilter = opts.group || 'all';
+  var purokList = purokFilter === 'all' ? [] : String(purokFilter).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  var sitioList = sitioFilter === 'all' ? [] : String(sitioFilter).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  var groupList = groupFilter === 'all' ? [] : String(groupFilter).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+
+  var seenPhones = {}, recipients = [];
+  var matchedHouseholds = 0, skippedNoPhone = 0, skippedDuplicate = 0;
+
+  (residents || []).forEach(function (r) {
+    if (!r || r.revoked) return;
+    if (statusMode === 'eligible' && !r.eligible) return;
+    if (statusMode === 'pending' && r.eligible) return;
+
+    var pk = purokOf(r);
+    if (purokList.length && purokList.indexOf('all') === -1 && purokList.indexOf(pk) === -1) return;
+
+    var st = sitioOf(r);
+    if (sitioList.length && sitioList.indexOf('all') === -1) {
+      var stOk = sitioList.some(function (targetSt) {
+        return st && (st.toLowerCase() === targetSt.toLowerCase() || (pk && canonicalSitio(pk, targetSt) === st));
+      });
+      if (!stOk) return;
+    }
+
+    if (groupList.length && groupList.indexOf('all') === -1) {
+      var tags = residentTags(r);
+      var grpOk = tags.some(function (t) { return groupList.indexOf(t) !== -1; });
+      if (!grpOk) return;
+    }
+
+    matchedHouseholds++;
+    var e164 = normalizePHPhoneE164(r.contact);
+    if (!e164) { skippedNoPhone++; return; }
+    if (seenPhones[e164]) { skippedDuplicate++; return; }
+    seenPhones[e164] = true;
+    recipients.push({
+      id: r.id,
+      name: r.name || 'Residente',
+      contact: e164,
+      purok: pk || r.purok || '',
+      sitio: st || r.sitio || ''
+    });
+  });
+
+  return {
+    recipients: recipients,
+    matchedHouseholds: matchedHouseholds,
+    skippedNoPhone: skippedNoPhone,
+    skippedDuplicate: skippedDuplicate
+  };
 }
 
 function approveResident(id) {
@@ -1276,7 +1400,7 @@ function bulkApprove(filterFn) {
         return db.ref().update(up);
       });
     });
-    return p.then(function () { return { approved: ok.length, skipped: skipped }; });
+    return p.then(function () { return { approved: ok.length, skipped: skipped, approvedResidents: ok }; });
   });
 }
 function deleteResident(id) {
