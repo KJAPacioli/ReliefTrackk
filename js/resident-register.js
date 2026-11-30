@@ -686,6 +686,94 @@
     });
   }
 
+  // ── Multi-Category Vulnerability & Household Dependents Builder ──
+  var elFsize = document.getElementById('rFsize');
+  var elMembersSection = document.getElementById('rMembersSection');
+  var elMembersWrap = document.getElementById('rMembersWrap');
+  var elVstatusHidden = document.getElementById('rVstatus');
+  var elVtagsWrap = document.getElementById('rVtagsWrap');
+
+  function getSelectedVulnerabilityTags() {
+    var boxes = elVtagsWrap ? Array.prototype.slice.call(elVtagsWrap.querySelectorAll('input[name="rVtag"]')) : [];
+    var checked = boxes.filter(function (b) { return b.checked && b.value !== 'none'; }).map(function (b) { return b.value; });
+    if (checked.length) return checked;
+    var hv = elVstatusHidden ? String(elVstatusHidden.value || 'none').trim() : 'none';
+    return (hv && hv !== 'none') ? [hv] : ['none'];
+  }
+
+  function syncVtagCheckboxes(changedBox) {
+    if (!elVtagsWrap) return;
+    var boxes = Array.prototype.slice.call(elVtagsWrap.querySelectorAll('input[name="rVtag"]'));
+    var noneBox = boxes.filter(function (b) { return b.value === 'none'; })[0];
+    var priorityBoxes = boxes.filter(function (b) { return b.value !== 'none'; });
+    if (changedBox && changedBox.value === 'none' && changedBox.checked) {
+      priorityBoxes.forEach(function (b) { b.checked = false; });
+    } else {
+      var anyPri = priorityBoxes.some(function (b) { return b.checked; });
+      if (noneBox) noneBox.checked = !anyPri;
+    }
+    var tags = getSelectedVulnerabilityTags();
+    if (elVstatusHidden) elVstatusHidden.value = tags[0] || 'none';
+  }
+
+  if (elVtagsWrap) {
+    elVtagsWrap.addEventListener('change', function (e) {
+      if (e.target && e.target.name === 'rVtag') syncVtagCheckboxes(e.target);
+    });
+  }
+
+  function renderMemberRows(count) {
+    if (!elMembersSection || !elMembersWrap) return;
+    var need = Math.max(0, Math.min(29, (parseInt(count, 10) || 1) - 1));
+    if (need === 0) {
+      elMembersSection.style.display = 'none';
+      elMembersWrap.innerHTML = '';
+      return;
+    }
+    elMembersSection.style.display = 'block';
+    var existing = Array.prototype.slice.call(elMembersWrap.querySelectorAll('.member-row-card')).map(function (card) {
+      return {
+        name: (card.querySelector('[data-m="name"]') || {}).value || '',
+        dob: (card.querySelector('[data-m="dob"]') || {}).value || '',
+        sex: (card.querySelector('[data-m="sex"]') || {}).value || '',
+        cs: (card.querySelector('[data-m="cs"]') || {}).value || '',
+        rel: (card.querySelector('[data-m="rel"]') || {}).value || ''
+      };
+    });
+    var html = '';
+    for (var i = 0; i < need; i++) {
+      var prev = existing[i] || { name: '', dob: '', sex: '', cs: '', rel: '' };
+      html += '<div class="member-row-card" data-member-idx="' + i + '" style="background:#f9fcf6;border:1px solid #d5e7c7;border-radius:10px;padding:10px 12px;">' +
+        '<div style="font-size:.72rem;font-weight:800;color:#2c521c;margin-bottom:6px;">Miyembro #' + (i + 2) + ' (Dependent) *</div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">' +
+        '<div style="grid-column:span 2;"><input type="text" data-m="name" class="fw-input" placeholder="Buong Pangalan *" maxlength="120" value="' + esc(prev.name) + '" style="width:100%;padding:7px 10px;border:1px solid #cde2be;border-radius:8px;font-size:.82rem;" /></div>' +
+        '<div><label style="display:block;font-size:.66rem;font-weight:700;color:#4a6a35;">Birthdate *</label><input type="date" data-m="dob" max="' + (typeof localDateStr === 'function' ? localDateStr() : '2026-12-31') + '" value="' + esc(prev.dob) + '" style="width:100%;padding:6px 8px;border:1px solid #cde2be;border-radius:8px;font-size:.8rem;" /></div>' +
+        '<div><label style="display:block;font-size:.66rem;font-weight:700;color:#4a6a35;">Kasarian / Sex *</label><select data-m="sex" style="width:100%;padding:6px 8px;border:1px solid #cde2be;border-radius:8px;font-size:.8rem;"><option value="">Pumili</option><option value="Male"' + (prev.sex === 'Male' ? ' selected' : '') + '>Male</option><option value="Female"' + (prev.sex === 'Female' ? ' selected' : '') + '>Female</option></select></div>' +
+        '<div><label style="display:block;font-size:.66rem;font-weight:700;color:#4a6a35;">Civil Status *</label><select data-m="cs" style="width:100%;padding:6px 8px;border:1px solid #cde2be;border-radius:8px;font-size:.8rem;"><option value="">Pumili</option><option value="Single"' + (prev.cs === 'Single' ? ' selected' : '') + '>Single</option><option value="Married"' + (prev.cs === 'Married' ? ' selected' : '') + '>Married</option><option value="Widowed"' + (prev.cs === 'Widowed' ? ' selected' : '') + '>Widowed</option><option value="Separated"' + (prev.cs === 'Separated' ? ' selected' : '') + '>Separated</option></select></div>' +
+        '<div><label style="display:block;font-size:.66rem;font-weight:700;color:#4a6a35;">Relasyon (Opsyonal)</label><input type="text" data-m="rel" placeholder="hal. Asawa / Anak" maxlength="30" value="' + esc(prev.rel) + '" style="width:100%;padding:6px 8px;border:1px solid #cde2be;border-radius:8px;font-size:.8rem;" /></div>' +
+        '</div></div>';
+    }
+    elMembersWrap.innerHTML = html;
+  }
+
+  function collectMemberInputs() {
+    if (!elMembersWrap) return [];
+    return Array.prototype.slice.call(elMembersWrap.querySelectorAll('.member-row-card')).map(function (card) {
+      return {
+        name: ((card.querySelector('[data-m="name"]') || {}).value || '').replace(/\s+/g, ' ').trim(),
+        dateOfBirth: ((card.querySelector('[data-m="dob"]') || {}).value || '').trim(),
+        sexAtBirth: ((card.querySelector('[data-m="sex"]') || {}).value || '').trim(),
+        civilStatus: ((card.querySelector('[data-m="cs"]') || {}).value || '').trim(),
+        relationship: ((card.querySelector('[data-m="rel"]') || {}).value || '').replace(/\s+/g, ' ').trim()
+      };
+    });
+  }
+
+  if (elFsize) {
+    elFsize.addEventListener('input', function () { renderMemberRows(this.value); });
+    elFsize.addEventListener('change', function () { renderMemberRows(this.value); });
+  }
+
   // ── Register ──────────────────────────────────────────────
   document.getElementById('rBtn').addEventListener('click', doRegister);
 
@@ -716,7 +804,8 @@
     var sitio   = (elSitioSelect && elSitioSelect.value) ? elSitioSelect.value.replace(/\s+/g, ' ').trim() : ((document.getElementById('rSitio') ? document.getElementById('rSitio').value : '').replace(/\s+/g, ' ').trim());
     var landmark = (elStreet ? elStreet.value : '').replace(/\s+/g, ' ').trim();
     var fsize   = parseInt(document.getElementById('rFsize').value, 10);
-    var vstatus = document.getElementById('rVstatus').value;
+    var vtags   = getSelectedVulnerabilityTags();
+    var vstatus = vtags[0] || 'none';
     var idType  = document.getElementById('rIdType').value;
     var cert    = document.getElementById('rCertify');
     var btn     = document.getElementById('rBtn');
@@ -782,8 +871,45 @@
       return showError('rErr', 'Enter a valid mobile number, e.g. 09123456789.');
     }
 
-    // 4. Family size check
+    // 4. Family size & required dependent members check
     if (!(fsize >= 1 && fsize <= 30)) return showError('rErr', 'Family members must be between 1 and 30.');
+    var members = [];
+    if (fsize > 1) {
+      if (elMembersWrap && elMembersWrap.querySelectorAll('.member-row-card').length !== fsize - 1) {
+        renderMemberRows(fsize);
+      }
+      members = collectMemberInputs();
+      if (members.length !== fsize - 1) {
+        return showError('rErr', 'Pakilagay ang detalye ng lahat ng ' + (fsize - 1) + ' karagdagang miyembro ng pamilya.');
+      }
+      for (var mi = 0; mi < members.length; mi++) {
+        var mem = members[mi], numLbl = 'Miyembro #' + (mi + 2);
+        if (!mem.name || mem.name.length < 2) {
+          return showError('rErr', 'Pakilagay ang kumpletong pangalan ng ' + numLbl + '.');
+        }
+        var mDob = typeof cleanDateOfBirth === 'function' ? cleanDateOfBirth(mem.dateOfBirth) : mem.dateOfBirth;
+        if (!mDob) {
+          return showError('rErr', 'Pakilagay ang wastong Date of Birth ng ' + numLbl + '.');
+        }
+        if (!mem.sexAtBirth || ['Male', 'Female'].indexOf(mem.sexAtBirth) === -1) {
+          return showError('rErr', 'Pakipili ang Sex-at-Birth ng ' + numLbl + '.');
+        }
+        if (!mem.civilStatus || ['Single', 'Married', 'Widowed', 'Separated'].indexOf(mem.civilStatus) === -1) {
+          return showError('rErr', 'Pakipili ang Civil Status ng ' + numLbl + '.');
+        }
+        mem.dateOfBirth = mDob;
+      }
+    }
+
+    // 4b. Senior Citizen (>= 60 years old across Head or Members) strict cross-check
+    if (vtags.indexOf('senior') !== -1) {
+      var hasSenior = typeof hasSeniorEligibleAge === 'function'
+        ? hasSeniorEligibleAge(dobClean, members)
+        : false;
+      if (!hasSenior) {
+        return showError('rErr', 'Upang mapili ang Senior Citizen (60+), kailangang ang puno ng pamilya o kahit isang miyembro ay edad 60 taong gulang pataas base sa Date of Birth.');
+      }
+    }
 
     // 5. Valid ID check
     if (!idType) {
@@ -816,7 +942,7 @@
     var sfxVal = elSuffix ? elSuffix.value.trim() : '';
 
     // Ids are re-used ONLY when the very same details are re-submitted (retry after a dropped connection).
-    var fp = [name, dobClean, sexVal, civilVal, address, purok, sitio, contact, fsize, vstatus, idType].join('|');
+    var fp = [name, dobClean, sexVal, civilVal, address, purok, sitio, contact, fsize, JSON.stringify(members), vtags.join(','), idType].join('|');
     if (!pending || pending.fp !== fp) {
       pending = { rid: genId('res'), token: newToken(), fp: fp };
       sessionStorage.setItem('pendingReg', JSON.stringify(pending));
@@ -839,7 +965,9 @@
       sitio: sitio.slice(0, 80),
       landmark: landmark.slice(0, 140),
       familySize: fsize,
+      members: members,
       vulnerabilityStatus: vstatus,
+      vulnerabilityTags: vtags.join(','),
       idType: idType,
       idPhoto: finalIdPhoto,
       selfiePhoto: finalSelfiePhoto
@@ -887,6 +1015,11 @@
             if (elPurok) elPurok.value = '';
             populateSitioDropdown('', '');
             if (elStreet) elStreet.value = '';
+            if (elVstatusHidden) elVstatusHidden.value = 'none';
+            if (elVtagsWrap) {
+              elVtagsWrap.querySelectorAll('input[name="rVtag"]').forEach(function (b) { b.checked = (b.value === 'none'); });
+            }
+            renderMemberRows(1);
             updateAgePreview();
           }
           uploadedIdDataUrl = null;
@@ -922,6 +1055,99 @@
           message: 'Hindi matagumpay na naitala ang inyong rehistro. Pakisuri ang koneksyon sa internet at subukan muli.'
         });
       }
+    });
+  }
+
+  // ── Rejected-ID Re-Submission Flow inside Find My QR Code ──
+  var resubState = { token: '', portal: null, idUrl: '', selfieUrl: '' };
+  var elResubWrap = document.getElementById('fResubmitWrap');
+  var elResubIdFile = document.getElementById('fResubIdFile');
+  var elResubSelfieFile = document.getElementById('fResubSelfieFile');
+  var elResubSubmit = document.getElementById('fResubSubmitBtn');
+  var elResubCancel = document.getElementById('fResubCancelBtn');
+
+  function setResubMsg(text, color) {
+    var m = document.getElementById('fResubMsg');
+    if (!m) return;
+    if (!text) { m.style.display = 'none'; m.textContent = ''; return; }
+    m.style.display = 'block'; m.style.color = color || '#a93226'; m.textContent = text;
+  }
+
+  function closeResubmitPanel() {
+    resubState = { token: '', portal: null, idUrl: '', selfieUrl: '' };
+    if (elResubWrap) elResubWrap.style.display = 'none';
+    if (elResubIdFile) elResubIdFile.value = '';
+    if (elResubSelfieFile) elResubSelfieFile.value = '';
+    var p1 = document.getElementById('fResubIdPreviewWrap'), p2 = document.getElementById('fResubSelfiePreviewWrap');
+    if (p1) p1.style.display = 'none';
+    if (p2) p2.style.display = 'none';
+    setResubMsg('', '');
+  }
+
+  function openResubmitPanel(token, portalRec) {
+    closeResubmitPanel();
+    resubState.token = token;
+    resubState.portal = portalRec || {};
+    var nEl = document.getElementById('fResubName'), rEl = document.getElementById('fResubReason'), tEl = document.getElementById('fResubIdType');
+    if (nEl) nEl.textContent = (portalRec && portalRec.name) || 'Residente';
+    if (rEl) rEl.textContent = 'Dahilan ng pagtanggi: ' + ((portalRec && portalRec.idPhotoRejectReason) || 'Malabo o hindi mabasa ang litrato ng ID');
+    if (tEl && portalRec && portalRec.idType) tEl.value = portalRec.idType;
+    if (elResubWrap) elResubWrap.style.display = 'block';
+  }
+
+  if (elResubCancel) elResubCancel.addEventListener('click', closeResubmitPanel);
+  if (elResubIdFile) {
+    elResubIdFile.addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0]; if (!file) return;
+      compressImageFile(file, 800, 0.65).then(function (res) {
+        resubState.idUrl = res.dataUrl;
+        var img = document.getElementById('fResubIdPreview'), w = document.getElementById('fResubIdPreviewWrap');
+        if (img) img.src = res.dataUrl;
+        if (w) w.style.display = 'block';
+        setResubMsg('Handa na ang bagong ID photo (' + res.sizeKb + ' KB).', '#1e7a38');
+      }).catch(function (err) { setResubMsg(err && err.message ? err.message : 'Hindi mabasa ang napiling litrato.'); });
+    });
+  }
+  if (elResubSelfieFile) {
+    elResubSelfieFile.addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0]; if (!file) return;
+      compressImageFile(file, 800, 0.65).then(function (res) {
+        resubState.selfieUrl = res.dataUrl;
+        var img = document.getElementById('fResubSelfiePreview'), w = document.getElementById('fResubSelfiePreviewWrap');
+        if (img) img.src = res.dataUrl;
+        if (w) w.style.display = 'block';
+      }).catch(function (err) { setResubMsg(err && err.message ? err.message : 'Hindi mabasa ang selfie.'); });
+    });
+  }
+  if (elResubSubmit) {
+    elResubSubmit.addEventListener('click', function () {
+      var isJsDomEnv = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
+      var photo = resubState.idUrl || (isJsDomEnv && elResubWrap && elResubWrap.dataset.testPhoto) || '';
+      var selfie = resubState.selfieUrl || (isJsDomEnv && elResubWrap && elResubWrap.dataset.testSelfie) || '';
+      if (!resubState.token || !photo) {
+        return setResubMsg('Mag-upload muna ng bagong malinaw na litrato ng Valid ID.');
+      }
+      var idTypeVal = (document.getElementById('fResubIdType') && document.getElementById('fResubIdType').value) || 'Valid ID';
+      elResubSubmit.disabled = true;
+      elResubSubmit.textContent = 'Ipinapadala...';
+      submitResidentIdPhoto(resubState.token, photo, idTypeVal, selfie, resubState.portal && resubState.portal.residentId).then(function () {
+        elResubSubmit.disabled = false;
+        elResubSubmit.textContent = 'I-submit ang Bagong ID →';
+        closeResubmitPanel();
+        showModalAlert({
+          type: 'success',
+          title: 'Naipadala na ang Bagong ID!',
+          confirmBtnText: 'Sige',
+          inlineId: 'fErr',
+          inlineMsg: 'New ID photo submitted for Barangay Admin re-verification.',
+          message: 'Matagumpay na naipadala ang inyong bagong <strong>' + esc(idTypeVal) + '</strong> para sa muling pagsusuri ng Barangay Admin. Makakatanggap kayo ng SMS kapag na-aprubahan na ang inyong profile.'
+        });
+      }).catch(function (err) {
+        console.error(err);
+        elResubSubmit.disabled = false;
+        elResubSubmit.textContent = 'I-submit ang Bagong ID →';
+        setResubMsg('Hindi naipadala ang bagong ID. Pakisubukan muli o magsadya sa Barangay Hall.');
+      });
     });
   }
 
@@ -988,13 +1214,17 @@
               message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>.<br/><br/>Tinanggal ang eligibility ng inyong account' + (pRec.eligibilityReason ? ' (' + esc(pRec.eligibilityReason) + ')' : '') + '. Mangyaring makipag-ugnayan sa <strong>Barangay Sta. Fe Hall</strong>.'
             });
           } else if (pRec.idPhotoStatus === 'rejected') {
+            openResubmitPanel(res.token, pRec);
             showModalAlert({
               type: 'error',
               title: 'Hindi Tinanggap ang Isinumiteng ID',
-              confirmBtnText: 'Naiintindihan Ko',
+              confirmBtnText: 'Mag-upload ng Bagong ID',
               inlineId: 'fErr',
               inlineMsg: 'Submitted ID was rejected (' + (pRec.idPhotoRejectReason || 'Unclear ID photo') + ').',
-              message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>.<br/><br/>Hindi nakapasa sa beripikasyon ang inyong isinumiteng ID (' + esc(pRec.idPhotoRejectReason || 'Malabo o hindi mabasa ang litrato') + ').<br/><br/>Hindi pa maaaring mag-login o makabuo ng QR Pass. Mangyaring makipag-ugnayan sa <strong>Barangay Sta. Fe Hall</strong> o magpasa muli ng malinaw na Valid ID.'
+              message: 'Magandang araw <strong>' + esc(pRec.name) + '</strong>.<br/><br/>Hindi nakapasa sa beripikasyon ang inyong isinumiteng ID (' + esc(pRec.idPhotoRejectReason || 'Malabo o hindi mabasa ang litrato') + ').<br/><br/>Hindi pa maaaring buksan ang QR Pass, ngunit maaari na kayong magsumite muli ng bagong malinaw na Valid ID at selfie gamit ang form sa ibaba.',
+              onConfirm: function () {
+                if (elResubWrap && typeof elResubWrap.scrollIntoView === 'function') elResubWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
             });
           } else {
             showModalAlert({

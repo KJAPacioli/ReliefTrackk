@@ -43,6 +43,19 @@ const SEED = () => ({
   inventoryMovements: {},
 });
 
+const fillMembers = (p, fsize, seniorIdx) => {
+  const fEl = p.d.getElementById('rFsize');
+  fEl.value = String(fsize);
+  fEl.dispatchEvent(new p.w.Event('input'));
+  const cards = p.d.querySelectorAll('#rMembersWrap .member-row-card');
+  cards.forEach((c, idx) => {
+    c.querySelector('[data-m="name"]').value = 'Dependent ' + (idx + 2);
+    c.querySelector('[data-m="dob"]').value = (seniorIdx === idx) ? '1955-04-10' : '2012-06-15';
+    c.querySelector('[data-m="sex"]').value = idx % 2 === 0 ? 'Female' : 'Male';
+    c.querySelector('[data-m="cs"]').value = idx === 0 ? 'Married' : 'Single';
+  });
+};
+
 (async () => {
   await t('dashboard (admin): loads with no runtime errors, renders data, escapes HTML, shows selectors', async () => {
     const p = await openPage('dashboard.html', ['js/dashboard.js'], { seed: SEED(), signedIn: { uid: 'uid_admin' } });
@@ -144,7 +157,7 @@ const SEED = () => ({
     p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
     p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
     p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
-    set('rN', 'Juan Dela Cruz'); set('rA', 'Sitio Ilong, Purok 3, Sta. Fe'); set('rC', '12345'); set('rFsize', '3');
+    set('rN', 'Juan Dela Cruz'); set('rA', 'Sitio Ilong, Purok 3, Sta. Fe'); set('rC', '12345'); fillMembers(p, 3);
     p.d.getElementById('rBtn').click(); assert.ok(/valid mobile/.test(p.d.getElementById('rErr').textContent));
     set('rC', '0912 345 6789'); p.d.getElementById('rBtn').click(); assert.ok(/valid ID/.test(p.d.getElementById('rErr').textContent));
     p.d.querySelector('.id-type-btn').click();
@@ -240,7 +253,7 @@ const SEED = () => ({
     const { p } = await findPage();
     const set = (id, v) => { p.d.getElementById(id).value = v; };
     p.d.getElementById('tabReg').click();
-    set('rN', 'Maria Santos'); set('rC', '09123456789'); set('rFsize', '2');
+    set('rN', 'Maria Santos'); set('rC', '09123456789'); fillMembers(p, 2);
     p.d.getElementById('rPurokSelect').value = 'Purok 3';
     p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
     p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
@@ -488,7 +501,7 @@ const SEED = () => ({
     p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
     p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
     p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
-    set('rA', 'Sitio Ilong, Purok 2, Barangay Sta. Fe, San Marcelino, Zambales'); set('rC', '09171234567'); set('rFsize', '5');
+    set('rA', 'Sitio Ilong, Purok 2, Barangay Sta. Fe, San Marcelino, Zambales'); set('rC', '09171234567'); fillMembers(p, 5);
     p.d.querySelector('.id-type-btn').click();
     p.d.getElementById('rBtn').click();
     assert.ok(/wastong petsa ng kapanganakan/.test(p.d.getElementById('rErr').textContent));
@@ -952,7 +965,7 @@ const SEED = () => ({
   const insightsPage = async (seed, o) => { o = o || {}; const p = await openPage('dashboard.html', AI_SCRIPTS, { seed: seed, signedIn: { uid: o.uid || 'uid_admin' } });
     for (let i = 0; i < 60 && Object.keys(seed.residents || {}).length && p.d.getElementById('purokTotal').textContent === '0'; i++) await wait(25);
     if (o.model) { const calls = []; const core = createAiCore({ db: p.fb.firebase.database(), config: { apiKey: 'K', model: 'test-model', hourlyLimit: o.limit || 10 }, fetch: async (u, init) => { calls.push(init); if (o.model === 'fail') return { ok: false, status: 500, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: JSON.stringify(o.model) }] }) }; } });
+        return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(o.model) }] }, finishReason: 'STOP' }] }) }; } });
       p.w.firebase.functions = () => ({ httpsCallable: () => async (data) => { try { return { data: await core.generateAiReport({ auth: { uid: o.uid || 'uid_admin' } }, JSON.parse(JSON.stringify(data))) }; } catch (e) { const er = new Error(e.message); er.code = 'functions/' + e.code; throw er; } } }); p.calls = calls; }
     return p; };
   const reportText = (p) => p.d.getElementById('aiReportView').textContent;
@@ -1167,6 +1180,107 @@ const SEED = () => ({
     await wait(250);
     assert.strictEqual(wQ.document.getElementById('qPurok').textContent, 'Purok 5');
     assert.strictEqual(wQ.document.getElementById('qSitio').textContent, 'Sitio Schoolsite');
+    assert.deepStrictEqual(p.errors, []);
+  });
+
+  await t('rejected-ID resident resubmits via Find My QR without portal session & Senior age / members validation works on registration', async () => {
+    const p = await openPage('resident-register.html', ['js/resident-register.js'], { seed: {} });
+    await wait(50);
+    const set = (id, v) => { p.d.getElementById(id).value = v; };
+    set('rN', 'Carla Dizon'); set('rDob', '1994-05-12'); set('rSex', 'Female'); set('rCivilStatus', 'Married');
+    p.d.getElementById('rPurokSelect').value = 'Purok 3';
+    p.d.getElementById('rPurokSelect').dispatchEvent(new p.w.Event('change'));
+    p.d.getElementById('rSitioSelect').value = 'Sitio Ilong';
+    p.d.getElementById('rSitioSelect').dispatchEvent(new p.w.Event('change'));
+    set('rA', 'Sitio Ilong, Purok 3, Sta. Fe'); set('rC', '09174445556');
+    fillMembers(p, 2); // Dependent #2 is young (2012-06-15)
+    p.d.querySelector('input[name="rVtag"][value="senior"]').checked = true;
+    p.d.querySelector('input[name="rVtag"][value="senior"]').dispatchEvent(new p.w.Event('change', { bubbles: true }));
+    p.d.querySelector('input[name="rVtag"][value="pwd"]').checked = true;
+    p.d.querySelector('input[name="rVtag"][value="pwd"]').dispatchEvent(new p.w.Event('change', { bubbles: true }));
+    p.d.querySelector('.id-type-btn').click();
+    p.d.getElementById('rBtn').click();
+    assert.ok(/60/.test(p.d.getElementById('rErr').textContent), 'blocks Senior when no member >= 60');
+
+    // Now set dependent member #2 to Senior (1955-04-10)
+    fillMembers(p, 2, 0);
+    p.d.getElementById('rBtn').click(); await wait(400);
+    const rid = Object.keys(p.fb.getAt('residents'))[0];
+    const rec = p.fb.getAt('residents/' + rid);
+    assert.strictEqual(rec.vulnerabilityTags, 'pwd,senior');
+    assert.strictEqual(rec.members.length, 1);
+
+    // Admin rejects ID photo -> resident uses Find My QR -> sees inline re-submission box (NO qr-display portal login)
+    await p.w.rejectIdPhoto(rid, 'Blurry ID photo');
+    p.d.getElementById('tabFind').click();
+    set('fN', 'Carla Dizon'); set('fPhone', '09174445556');
+    p.d.getElementById('fBtn').click(); await wait(350);
+    assert.strictEqual(p.w.sessionStorage.getItem('portalToken'), null, 'rejected ID stays out of qr-display portal');
+    const resWrap = p.d.getElementById('fResubmitWrap');
+    assert.ok(resWrap && resWrap.style.display === 'block', 'inline rejected-ID resubmission panel opens');
+
+    await p.w.submitResidentIdPhoto(rec.qrToken, 'data:image/jpeg;base64,FIXEDID', 'PhilSys ID', '');
+    assert.strictEqual(p.fb.getAt('residents/' + rid + '/idPhotoStatus'), 'pending');
+    assert.strictEqual(p.fb.getAt('portal/' + rec.qrToken + '/idPhotoStatus'), 'pending');
+    assert.deepStrictEqual(Object.keys(p.fb.getAt('idSubmissions/' + rec.qrToken)).sort(), ['idType', 'photo', 'submittedAt']);
+  });
+
+  await t('dashboard: household member demographics (1.1/1.3), full profile edit sync, event items/rationing edit, and no RTDB AI key UI', async () => {
+    const htmlDash = fs.readFileSync(path.join(OUT, 'dashboard.html'), 'utf8');
+    assert.ok(!htmlDash.includes('id="aiConfigKeyBtn"') && !htmlDash.includes('id="aiKeyModal"'), 'no browser AI key config modal');
+    const rules = fs.readFileSync(path.join(OUT, 'database.rules.json'), 'utf8');
+    assert.ok(/"systemConfig"\s*:\s*\{\s*"\.read"\s*:\s*false\s*,\s*"\.write"\s*:\s*false/s.test(rules), 'systemConfig locked in rules');
+
+    const tok = 'f'.repeat(32);
+    const seed = baseSeed({
+      [RID(1)]: mkRes(1, {
+        name: 'Marco Dela Cruz', firstName: 'Marco', lastName: 'Dela Cruz',
+        dateOfBirth: '1988-05-10', sexAtBirth: 'Male', civilStatus: 'Married',
+        purok: 'Purok 2', sitio: 'Sitio Ilong', address: 'Sitio Ilong, Purok 2, Sta. Fe',
+        contact: '+639175551111', familySize: 3, vulnerabilityStatus: 'senior', vulnerabilityTags: 'senior,pwd',
+        eligible: true, idVerified: true, qrToken: tok,
+        members: [
+          { name: 'Rosa Dela Cruz', dateOfBirth: '1954-02-20', sexAtBirth: 'Female', civilStatus: 'Widowed', relationship: 'Mother' },
+          { name: 'Tino Dela Cruz', dateOfBirth: '2016-09-01', sexAtBirth: 'Male', civilStatus: 'Single', relationship: 'Son' }
+        ]
+      })
+    });
+    seed.portal = { [tok]: { residentId: RID(1), name: 'Marco Dela Cruz', address: 'Sitio Ilong, Purok 2, Sta. Fe', contact: '+639175551111', purok: 'Purok 2', sitio: 'Sitio Ilong', familySize: 3, vulnerabilityStatus: 'senior', vulnerabilityTags: 'senior,pwd', eligible: true, idVerified: true } };
+    seed.inventory = { inv_1: { id: 'inv_1', name: 'Rice', category: 'food', totalQty: 50, remainingQty: 50, unit: 'pack' } };
+    seed.events = { evt_edit: { id: 'evt_edit', title: 'Initial Dist', category: 'distribution', status: 'upcoming', eventDate: '2026-12-10', location: 'Hall', targetGroup: 'all', targetPurok: 'all', targetSitio: 'all', rationingMode: 'fixed', items: { inv_1: { name: 'Rice', unit: 'pack', qty: 1 } } } };
+
+    const p = await adminPage(seed); await wait(350);
+    // Demographics 1.1 & 1.3 count Head + 2 dependents = 3 individuals (not 1)
+    const demo = p.w.BarangayReports.computeDemographicsData('all', {}, 'all');
+    assert.strictEqual(demo.total, 1);
+    assert.strictEqual(demo.peopleTotal, 3);
+    assert.strictEqual(demo.specifiedDobCount, 3);
+    assert.strictEqual(demo.sexRows.find((x) => x.label === 'Male').total, 2);
+    assert.strictEqual(demo.sexRows.find((x) => x.label === 'Female').total, 1);
+    assert.strictEqual(demo.eligRows.find((x) => x.key === 'senior').total, 1);
+    assert.strictEqual(demo.eligRows.find((x) => x.key === 'pwd').total, 1);
+
+    // Edit full profile in #demoModal
+    p.d.querySelector('.nl[data-section="residents"]').click(); await wait(100);
+    p.d.querySelector('[data-act="editDemo"][data-id="' + RID(1) + '"]').click(); await wait(50);
+    p.d.getElementById('demoLastName').value = 'Bautista';
+    p.d.getElementById('demoContact').value = '09178889900';
+    p.d.getElementById('demoLandmark').value = 'Blue Gate';
+    p.d.getElementById('demoAddress').value = 'Sitio Ilong, Purok 2, Blue Gate, Sta. Fe';
+    p.d.getElementById('demoSave').click(); await wait(350);
+    assert.strictEqual(p.fb.getAt('residents/' + RID(1) + '/name'), 'Marco Bautista');
+    assert.strictEqual(p.fb.getAt('portal/' + tok + '/name'), 'Marco Bautista');
+    assert.strictEqual(p.fb.getAt('portal/' + tok + '/contact'), '09178889900');
+
+    // Edit event items and rationingMode in #evtEditModal (status remains manual upcoming)
+    p.d.querySelector('.nl[data-section="events"]').click(); await wait(100);
+    p.d.querySelector('[data-act="editEvt"][data-id="evt_edit"]').click(); await wait(50);
+    p.d.getElementById('evtEditRationingMode').value = 'tiered';
+    p.d.querySelector('#evtEditItemsList input[data-inv="inv_1"]').value = '3';
+    p.d.getElementById('evtEditSave').click(); await wait(300);
+    assert.strictEqual(p.fb.getAt('events/evt_edit/rationingMode'), 'tiered');
+    assert.strictEqual(p.fb.getAt('events/evt_edit/items/inv_1/qty'), 3);
+    assert.strictEqual(p.fb.getAt('events/evt_edit/status'), 'upcoming');
     assert.deepStrictEqual(p.errors, []);
   });
 

@@ -256,6 +256,13 @@
                   </div>
                   <div class="field-hint">Kabuuang bilang ng naninirahan sa bahay (1 hanggang 30 miyembro).</div>
                 </div>
+
+                <!-- Dynamic Household Dependents (Rendered when Family Members > 1) -->
+                <div id="rMembersSection" style="display:none;margin-top:12px;padding-top:12px;border-top:1.5px dashed #cfe4be;">
+                  <label class="fl" style="margin-bottom:4px;">Impormasyon ng mga Miyembro ng Sambahayan *</label>
+                  <div class="field-hint" style="margin-bottom:8px;">Ilagay ang pangalan, petsa ng kapanganakan, kasarian, at civil status ng bawat karagdagang miyembro ng pamilya para sa tamang ulat ng edad at kasarian.</div>
+                  <div id="rMembersWrap" style="display:flex;flex-direction:column;gap:10px;"></div>
+                </div>
               </div>
             </div>
 
@@ -264,22 +271,30 @@
               <!-- Eligibility Status -->
               <div class="form-section">
                 <div class="form-section-title">
-                  <span>Eligibility Status (Kategorya)</span>
+                  <span>Eligibility Status (Kategorya — Puwedeng Pumili ng Isa o Higit Pa)</span>
                 </div>
                 <div class="fg" style="margin-bottom:6px;">
-                  <label class="fl" for="rVstatus">Espesyal na Kategorya ng Sambahayan *</label>
-                  <div class="fw">
-                    <select id="rVstatus" class="fw-select">
-                      <option value="none">None / Not Applicable</option>
-                      <option value="indigent">Indigent / 4Ps Beneficiary</option>
-                      <option value="pwd">Person with Disability (PWD)</option>
-                      <option value="senior">Senior Citizen (60+)</option>
-                      <option value="disaster">Disaster / Calamity Affected</option>
-                    </select>
+                  <label class="fl">Espesyal na Kategorya ng Sambahayan *</label>
+                  <input type="hidden" id="rVstatus" value="none" />
+                  <div id="rVtagsWrap" style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1.5px solid #cfe4be;border-radius:10px;background:#fafdf7;">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;font-weight:700;color:#2c4d1e;">
+                      <input type="checkbox" name="rVtag" value="none" checked /> None / Regular Household
+                    </label>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;">
+                      <input type="checkbox" name="rVtag" value="indigent" /> Indigent / 4Ps Beneficiary
+                    </label>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;">
+                      <input type="checkbox" name="rVtag" value="pwd" /> Person with Disability (PWD)
+                    </label>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;">
+                      <input type="checkbox" name="rVtag" value="senior" /> Senior Citizen (60+)
+                    </label>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;cursor:pointer;">
+                      <input type="checkbox" name="rVtag" value="disaster" /> Disaster / Calamity Affected
+                    </label>
                   </div>
                 </div>
-                <p class="field-hint">Ginagamit ng Barangay Admin upang magtakda ng nararapat na prayoridad sa
-                  pamamahagi ng tulong.</p>
+                <p class="field-hint">Maaaring pumili ng higit sa isang kategorya (hal. Senior Citizen at PWD). Kinakailangan ng hindi bababa sa isang miyembro na edad 60+ para sa Senior Citizen.</p>
               </div>
 
               <!-- Valid ID -->
@@ -410,6 +425,41 @@
             <div class="field-hint">Use the same name and mobile number you registered with.</div>
           </div>
           <button class="bs" id="fBtn">Find My QR Code →</button>
+          <div id="fResubmitWrap" style="display:none;margin-top:14px;padding:14px;border:1.5px solid #f0b4a8;border-radius:12px;background:#fff8f6;">
+            <div style="font-size:.86rem;font-weight:800;color:#a93226;margin-bottom:4px;">Muling Magsumite ng Valid ID (<span id="fResubName">Residente</span>)</div>
+            <div id="fResubReason" style="font-size:.76rem;color:#6e241b;background:#fdecea;padding:8px 10px;border-radius:8px;margin-bottom:10px;"></div>
+            <div class="fg" style="margin-bottom:8px;">
+              <label class="fl" for="fResubIdType">Uri ng Valid ID *</label>
+              <div class="fw">
+                <select id="fResubIdType" class="fw-select">
+                  <option value="PhilSys ID">PhilSys ID</option>
+                  <option value="Barangay ID">Barangay ID</option>
+                  <option value="Barangay Certificate">Barangay Certificate</option>
+                  <option value="Voter's ID">Voter's ID</option>
+                  <option value="PWD ID">PWD ID</option>
+                  <option value="Senior ID">Senior ID</option>
+                  <option value="4Ps ID">4Ps ID</option>
+                  <option value="Driver's License">Driver's License</option>
+                  <option value="Passport">Passport</option>
+                </select>
+              </div>
+            </div>
+            <div class="fg" style="margin-bottom:8px;">
+              <label class="fl" for="fResubIdFile">Bagong Malinaw na Litrato ng Valid ID *</label>
+              <input type="file" id="fResubIdFile" accept="image/*" style="font-size:.78rem;" />
+              <div id="fResubIdPreviewWrap" style="display:none;margin-top:6px;"><img id="fResubIdPreview" alt="New ID Preview" style="max-height:110px;border-radius:8px;border:1px solid #cfe4be;" /></div>
+            </div>
+            <div class="fg" style="margin-bottom:10px;">
+              <label class="fl" for="fResubSelfieFile">Bagong Selfie hawak ang Valid ID (Opsyonal / Inirerekomenda)</label>
+              <input type="file" id="fResubSelfieFile" accept="image/*" style="font-size:.78rem;" />
+              <div id="fResubSelfiePreviewWrap" style="display:none;margin-top:6px;"><img id="fResubSelfiePreview" alt="New Selfie Preview" style="max-height:110px;border-radius:8px;border:1px solid #cfe4be;" /></div>
+            </div>
+            <div id="fResubMsg" style="font-size:.76rem;margin-bottom:8px;display:none;"></div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="id-mode-btn" id="fResubCancelBtn" style="flex:1;justify-content:center;">Cancel</button>
+              <button type="button" class="bs" id="fResubSubmitBtn" style="flex:2;margin-top:0;">I-submit ang Bagong ID →</button>
+            </div>
+          </div>
           <p class="ht">Can’t find your account? Ask barangay staff to help you.</p>
         </div>
       </div>

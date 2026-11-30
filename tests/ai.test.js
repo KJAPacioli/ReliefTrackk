@@ -54,8 +54,8 @@ function makeEnv(o) {
     if (env.mode === 'network') throw Object.assign(new Error('boom'), { name: 'FetchError' });
     if (env.mode === 'timeout') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     if (env.mode === 'http500') return { ok: false, status: 500, json: async () => ({ error: KEY }) };
-    if (env.mode === 'garbage') return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: 'Sorry, I cannot help.' }] }) };
-    return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: '```json\n' + JSON.stringify(env.ai) + '\n```' }] }) };
+    if (env.mode === 'garbage') return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'Sorry, I cannot help.' }] }, finishReason: 'STOP' }] }) };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(env.ai) + '\n```' }] }, finishReason: 'STOP' }] }) };
   };
   env.core = createAiCore({ db: fb.firebase.database(), fetch: fetchStub, now: () => env.clock, config: Object.assign({ apiKey: KEY, model: 'test-model' }, o.config) });
   env.admin = { auth: { uid: 'uid_admin' } };
@@ -147,9 +147,10 @@ function makeEnv(o) {
   });
   await t('request to the provider: correct endpoint/headers/model; the key is only in the header; prompt holds aggregates and NO personal data', async () => {
     const e = makeEnv(); const r = await e.gen('overall'); const c = e.calls[0];
-    assert.strictEqual(c.url, 'https://api.anthropic.com/v1/messages'); assert.strictEqual(c.init.headers['x-api-key'], KEY); assert.strictEqual(c.init.headers['anthropic-version'], '2023-06-01');
-    const body = JSON.parse(c.init.body); assert.strictEqual(body.model, 'test-model'); assert.ok(body.system.includes('ONLY the numbers that appear in the data'));
-    const content = body.messages[0].content; assert.ok(content.includes('<data>') && content.includes('"households":8') && content.includes('Rice'));
+    assert.strictEqual(c.url, 'https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent'); assert.strictEqual(c.init.headers['x-goog-api-key'], KEY);
+    const body = JSON.parse(c.init.body); assert.ok(body.contents && Array.isArray(body.contents)); const content = body.contents[0].parts[0].text;
+    assert.ok(content.includes('ONLY the numbers that appear in the data'));
+    assert.ok(content.includes('<data>') && content.includes('"households":8') && content.includes('Rice'));
     assert.ok(!/ZZNAME|ZZADDR|09\d{9}|qrToken/.test(c.init.body), 'no personal data in the prompt'); assert.ok(!c.init.body.includes(KEY), 'key is not in the body');
     assert.ok(!JSON.stringify(r).includes(KEY) && !JSON.stringify(e.fb.getData()).includes(KEY));
   });
@@ -162,7 +163,7 @@ function makeEnv(o) {
   });
   await t('every report type works and sends only its own sections to the model', async () => {
     const e = makeEnv(); for (const [type, must, mustNot] of [['inventory', '"inventory"', '"beneficiaries"'], ['beneficiary', '"beneficiaries"', '"inventory"'], ['distribution', '"distribution"', '"beneficiaries"'], ['purok', '"puroks"', '"inventory"']]) {
-      e.calls.length = 0; const r = await e.gen(type); const c = JSON.parse(e.calls[0].init.body).messages[0].content; assert.ok(c.includes(must) && !c.includes(mustNot), type); assert.strictEqual(r.reportType, type);
+      e.calls.length = 0; const r = await e.gen(type); const c = JSON.parse(e.calls[0].init.body).contents[0].parts[0].text; assert.ok(c.includes(must) && !c.includes(mustNot), type); assert.strictEqual(r.reportType, type);
     }
   });
   await t('prompt-injection resistance: hostile item/event names are sanitised, and an attack in the model output is still filtered', async () => {
@@ -191,6 +192,87 @@ function makeEnv(o) {
   await t('the AI service only reads: it never writes to the database (no duplicate or altered records)', async () => {
     const e = makeEnv(); const before = JSON.stringify(Object.assign({}, e.fb.getData(), { aiRateLimits: undefined })); await e.gen('overall'); await e.gen('purok');
     const after = JSON.stringify(Object.assign({}, e.fb.getData(), { aiRateLimits: undefined })); assert.strictEqual(after, before);
+  });
+  await t('ReliefStats: counts multi-category vulnerabilityTags and projects tiered family-size shortages', () => {
+    const s = S.build({
+      residents: {
+        r1: { id: 'r1', purok: 'Purok 1', familySize: 7, eligible: true, idVerified: true, vulnerabilityTags: 'senior,pwd', vulnerabilityStatus: 'senior' },
+        r2: { id: 'r2', purok: 'Purok 1', familySize: 2, eligible: true, idVerified: true, vulnerabilityStatus: 'none' }
+      },
+      inventory: {
+        inv_r: { id: 'inv_r', name: 'Rice', unit: 'pack', remainingQty: 3, totalQty: 10, category: 'food' }
+      },
+      events: {
+        evt_t: { id: 'evt_t', title: 'Tiered Drop', category: 'distribution', status: 'upcoming', eventDate: '2026-12-15', targetGroup: 'pwd', targetPurok: 'Purok 1', rationingMode: 'tiered', items: { inv_r: { name: 'Rice', unit: 'pack', qty: 2 } } }
+      },
+      claims: {}
+    }, { nowMs: NOW });
+    assert.strictEqual(s.beneficiaries.byCategory.senior, 1);
+    assert.strictEqual(s.beneficiaries.byCategory.pwd, 1);
+    assert.strictEqual(s.beneficiaries.vulnerable, 1);
+    assert.strictEqual(s.inventory.possibleShortages.length, 1);
+    assert.strictEqual(s.inventory.possibleShortages[0].need, 6);
+  });
+  await t('api/ai-report: GET health, 401/403/400 guards, admin Gemini call with x-goog-api-key, PII isolation & hallucination filter', async () => {
+    const { createAiReportHandler } = require('../api/ai-report');
+    const seed = SEED();
+    const fetchCalls = [];
+    const handler = createAiReportHandler({
+      getApiKey: () => 'GEMINI_SECRET_KEY_123456',
+      model: 'test-model',
+      allowFallback: false,
+      now: () => NOW,
+      hourlyLimit: 5,
+      verifyToken: async (tok) => (tok === 'tok_admin' ? 'uid_admin' : tok === 'tok_staff' ? 'uid_staff' : null),
+      getStaff: async (uid) => seed.staff[uid] || null,
+      loadData: async () => dataOf(seed),
+      fetch: async (url, init) => {
+        fetchCalls.push({ url, init });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [{
+              content: { parts: [{ text: JSON.stringify({ observations: [{ text: '8 households are registered.', basis: ['beneficiaries.households'] }, { text: '9999 fake packs were lost.' }], trends: [], warnings: [], recommendations: [{ text: 'Check Purok 4.' }], areasNeedingAssistance: [], insufficientData: [] }) }] },
+              finishReason: 'STOP'
+            }]
+          })
+        };
+      }
+    });
+    const mkRes = () => {
+      const out = { code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+      return out;
+    };
+
+    const gRes = mkRes();
+    await handler({ method: 'GET', headers: {} }, gRes);
+    assert.strictEqual(gRes.code, 200);
+    assert.strictEqual(gRes.body.configured, true);
+    assert.ok(!JSON.stringify(gRes.body).includes('GEMINI_SECRET_KEY_123456'));
+
+    const uRes = mkRes();
+    await handler({ method: 'POST', headers: {}, body: { reportType: 'overall' } }, uRes);
+    assert.strictEqual(uRes.code, 401);
+
+    const sRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_staff' }, body: { reportType: 'overall' } }, sRes);
+    assert.strictEqual(sRes.code, 403);
+
+    const bRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { reportType: 'unknown' } }, bRes);
+    assert.strictEqual(bRes.code, 400);
+
+    const aRes = mkRes();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer tok_admin' }, body: { reportType: 'overall' } }, aRes);
+    assert.strictEqual(aRes.code, 200);
+    assert.strictEqual(aRes.body.source, 'server');
+    assert.strictEqual(aRes.body.ai.observations.length, 1);
+    assert.strictEqual(aRes.body.ai.dropped, 1);
+    assert.strictEqual(fetchCalls[0].init.headers['x-goog-api-key'], 'GEMINI_SECRET_KEY_123456');
+    assert.ok(!/ZZNAME|ZZADDR|09\d{9}|qrToken/.test(fetchCalls[0].init.body));
+    assert.ok(!fetchCalls[0].init.body.includes('GEMINI_SECRET_KEY_123456'));
+    assert.ok(!JSON.stringify(aRes.body).includes('GEMINI_SECRET_KEY_123456'));
   });
   console.log('\n' + passed + ' passed, ' + failed + ' failed'); process.exit(failed ? 1 : 0);
 })();

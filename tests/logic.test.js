@@ -495,6 +495,86 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     const okSitio = await run("claimRelief('" + evtId + "','" + r5.rid + "')");
     assert.strictEqual(okSitio.status, 'ok');
   });
+  await t('household members[], multi-category tags, Senior >= 60 rule, updateResidentProfile sync, rejected ID resubmission, and tiered rationing', async () => {
+    const { fb, run } = load();
+    await run("currentStaff.role='admin'");
+
+    // 1. Senior category strictly rejected when all known DOBs are under 60
+    let errSenior = null;
+    try {
+      await run("registerResident({name:'Young Head',firstName:'Young',lastName:'Head',dateOfBirth:'1991-03-10',sexAtBirth:'Female',civilStatus:'Married',address:'Sitio Ilong, Purok 3, Sta. Fe',contact:'09172223331',purok:'Purok 3',sitio:'Sitio Ilong',familySize:2,vulnerabilityTags:['senior','pwd'],members:[{name:'Child Member',dateOfBirth:'2015-05-01',sexAtBirth:'Male',civilStatus:'Single',relationship:'Child'}],idType:'PWD ID'})");
+    } catch (e) { errSenior = e; }
+    assert.strictEqual(errSenior && errSenior.code, 'relief/bad-senior-age');
+
+    // 2. Allowed when dependent member is aged 60+ and stores multi-category tags + members cleanly (no RBI fields)
+    const reg = await run("registerResident({name:'Liza Santos',firstName:'Liza',lastName:'Santos',dateOfBirth:'1991-03-10',sexAtBirth:'Female',civilStatus:'Married',address:'Sitio Ilong, Purok 3, Sta. Fe',contact:'09172223332',purok:'Purok 3',sitio:'Sitio Ilong',familySize:2,vulnerabilityTags:['senior','pwd'],members:[{name:'Lolo Tomas Santos',dateOfBirth:'1956-02-01',sexAtBirth:'Male',civilStatus:'Widowed',relationship:'Father'}],idType:'PWD ID'})");
+    const rec = fb.getAt('residents/' + reg.rid);
+    const por = fb.getAt('portal/' + reg.token);
+    assert.strictEqual(rec.vulnerabilityTags, 'senior,pwd');
+    assert.strictEqual(rec.vulnerabilityStatus, 'senior');
+    assert.strictEqual(rec.members.length, 1);
+    assert.strictEqual(rec.members[0].name, 'Lolo Tomas Santos');
+    assert.strictEqual(por.residentId, reg.rid);
+    assert.strictEqual(por.vulnerabilityTags, 'senior,pwd');
+    assert.strictEqual(por.members.length, 1);
+
+    // 3. updateResidentProfile syncs split name, phone lookupKey, address, landmark, members, and categories
+    const oldLk = rec.lookupKey;
+    await run("updateResidentProfile('" + reg.rid + "',{firstName:'Liza',middleName:'Reyes',lastName:'Mendoza',suffix:'',contact:'09172229999',address:'Sitio Ilong, Purok 3, House 88, Sta. Fe',landmark:'Near Chapel',familySize:5,vulnerabilityTags:['indigent','pwd'],dateOfBirth:'1991-03-10',sexAtBirth:'Female',civilStatus:'Married',members:[{name:'Lolo Tomas',dateOfBirth:'1956-02-01',sexAtBirth:'Male',civilStatus:'Widowed',relationship:'Father'},{name:'Ana',dateOfBirth:'2014-01-01',sexAtBirth:'Female',civilStatus:'Single',relationship:'Child'}]})");
+    const updRec = fb.getAt('residents/' + reg.rid);
+    const updPor = fb.getAt('portal/' + reg.token);
+    assert.strictEqual(updRec.name, 'Liza Reyes Mendoza');
+    assert.strictEqual(updRec.householdHead, 'Liza Reyes Mendoza');
+    assert.strictEqual(updRec.landmark, 'Near Chapel');
+    assert.strictEqual(updRec.familySize, 5);
+    assert.strictEqual(updRec.vulnerabilityTags, 'indigent,pwd');
+    assert.strictEqual(updPor.name, 'Liza Reyes Mendoza');
+    assert.strictEqual(updPor.contact, '09172229999');
+    assert.strictEqual(updPor.address, 'Sitio Ilong, Purok 3, House 88, Sta. Fe');
+    assert.strictEqual(fb.getAt('lookup/' + oldLk), null);
+    assert.strictEqual(fb.getAt('lookup/' + updRec.lookupKey), reg.token);
+    const foundUpdated = await run("findPortalByPhone('Liza Reyes Mendoza','09172229999')");
+    assert.strictEqual(foundUpdated && foundUpdated.token, reg.token);
+
+    // 4. Rejected-ID unauthenticated re-submission uses portal/{token} without reading /residents or sending forbidden keys
+    await run("rejectIdPhoto('" + reg.rid + "','Blurry image')");
+    assert.strictEqual(fb.getAt('portal/' + reg.token + '/idPhotoStatus'), 'rejected');
+    await run("submitResidentIdPhoto('" + reg.token + "','data:image/jpeg;base64,NEWID','PhilSys ID','data:image/jpeg;base64,NEWSELFIE')");
+    assert.strictEqual(fb.getAt('residents/' + reg.rid + '/idPhotoStatus'), 'pending');
+    assert.strictEqual(fb.getAt('portal/' + reg.token + '/idPhotoStatus'), 'pending');
+    const idSub = fb.getAt('idSubmissions/' + reg.token);
+    assert.deepStrictEqual(Object.keys(idSub).sort(), ['idType', 'photo', 'selfiePhoto', 'submittedAt']);
+
+    // 5. Tiered rationing scales by familySize + multi-tag targetGroup match + updateEvent edits items & rationingMode
+    await run("markIdVerified('" + reg.rid + "')");
+    await run("approveResident('" + reg.rid + "')");
+    const rSmall = await run("registerResident({name:'Small Household',dateOfBirth:'1988-01-01',sexAtBirth:'Male',civilStatus:'Single',address:'Sitio Ilong, Purok 3, Sta. Fe',contact:'09173334441',purok:'Purok 3',sitio:'Sitio Ilong',familySize:2,vulnerabilityTags:['pwd'],idType:'PWD ID'})");
+    await run("markIdVerified('" + rSmall.rid + "')");
+    await run("approveResident('" + rSmall.rid + "')");
+    const rBig = await run("registerResident({name:'Big Household',dateOfBirth:'1985-01-01',sexAtBirth:'Female',civilStatus:'Married',address:'Sitio Ilong, Purok 3, Sta. Fe',contact:'09173334442',purok:'Purok 3',sitio:'Sitio Ilong',familySize:8,vulnerabilityTags:['pwd'],idType:'PWD ID'})");
+    await run("markIdVerified('" + rBig.rid + "')");
+    await run("approveResident('" + rBig.rid + "')");
+    fb.getData().inventory = { inv_rice: { id: 'inv_rice', name: 'Rice', category: 'food', totalQty: 30, remainingQty: 30, unit: 'pack' } };
+    await run("addEvent('Tiered Relief','desc','distribution','2026-12-05','09:00','Brgy Hall',{inv_rice:{name:'Rice',unit:'pack',qty:2}},'pwd','Purok 3','Sitio Ilong','tiered')");
+    const tevtId = Object.keys(fb.getAt('events'))[0];
+    await run("updateEventStatus('" + tevtId + "','ongoing')");
+    const cMed = await run("claimRelief('" + tevtId + "','" + reg.rid + "')");
+    assert.strictEqual(cMed.status, 'ok');
+    assert.strictEqual(cMed.multiplier, 2);
+    assert.strictEqual(cMed.items[0].qty, 4);
+    const cSm = await run("claimRelief('" + tevtId + "','" + rSmall.rid + "')");
+    assert.strictEqual(cSm.multiplier, 1);
+    assert.strictEqual(cSm.items[0].qty, 2);
+    const cLg = await run("claimRelief('" + tevtId + "','" + rBig.rid + "')");
+    assert.strictEqual(cLg.multiplier, 3);
+    assert.strictEqual(cLg.items[0].qty, 6);
+    assert.strictEqual(fb.getAt('inventory/inv_rice/remainingQty'), 18);
+
+    const edt = await run("updateEvent('" + tevtId + "',{title:'Tiered Relief Edited',eventDate:'2026-12-06',location:'Gym',targetGroup:'pwd',targetPurok:'Purok 3',targetSitio:'Sitio Ilong',rationingMode:'fixed',items:{inv_rice:{name:'Rice',unit:'pack',qty:3}}})");
+    assert.ok(edt.changed.includes('items') && edt.changed.includes('rationingMode'));
+    assert.strictEqual(fb.getAt('events/' + tevtId + '/rationingMode'), 'fixed');
+    assert.strictEqual(fb.getAt('events/' + tevtId + '/items/inv_rice/qty'), 3);
+  });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

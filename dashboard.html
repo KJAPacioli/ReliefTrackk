@@ -297,6 +297,17 @@
         <input type="hidden" id="evtEditTargetSitio" value="all"/>
         <div id="evtEditTargetSitiosWrap" class="dash-input" style="height:auto;max-height:110px;overflow-y:auto;padding:8px 10px;background:#fff;display:flex;flex-wrap:wrap;gap:6px 14px;"></div>
       </div>
+      <div id="evtEditRationingWrap" style="grid-column:span 2;">
+        <label class="fl2" for="evtEditRationingMode">Pack Rationing Mode</label>
+        <select class="dash-input" id="evtEditRationingMode">
+          <option value="fixed">Fixed Pack per Household (1x)</option>
+          <option value="tiered">Family-Size Tiers (1-3: 1x, 4-6: 2x, 7+: 3x)</option>
+        </select>
+      </div>
+      <div id="evtEditItemsWrap" style="grid-column:span 2;">
+        <label class="fl2">Items given per household (1x base pack, leave 0 to exclude)</label>
+        <div id="evtEditItemsList" class="evt-items-grid" style="max-height:150px;overflow-y:auto;"></div>
+      </div>
     </div>
     <div class="modal-actions"><button class="modal-btn-close" id="evtEditCancel">Cancel</button><button class="bs" id="evtEditSave" style="margin:0;flex:1;">Save Changes</button></div>
   </div>
@@ -332,21 +343,39 @@
   </div>
 </div>
 
-<!-- ── Edit demographics & split name modal ── -->
+<!-- ── Edit resident profile, household members & categories modal ── -->
 <div class="modal-overlay" id="demoModal">
-  <div class="modal-box" style="max-width:480px;">
-    <div class="modal-title">Resident Demographics &amp; Name Format</div>
+  <div class="modal-box" style="max-width:600px;max-height:92vh;overflow-y:auto;">
+    <div class="modal-title">Edit Resident Profile &amp; Household</div>
     <div class="modal-sub" id="demoModalSub">—</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
       <div><label class="fl2" for="demoLastName">Last Name</label><input class="dash-input" id="demoLastName" maxlength="60"/></div>
       <div><label class="fl2" for="demoFirstName">First Name</label><input class="dash-input" id="demoFirstName" maxlength="60"/></div>
       <div><label class="fl2" for="demoMiddleName">Middle Name</label><input class="dash-input" id="demoMiddleName" maxlength="60"/></div>
       <div><label class="fl2" for="demoSuffix">Ext. / Suffix</label><select class="dash-input" id="demoSuffix"><option value="">None</option><option value="Jr.">Jr.</option><option value="Sr.">Sr.</option><option value="II">II</option><option value="III">III</option><option value="IV">IV</option></select></div>
-      <div style="grid-column:span 2;"><label class="fl2" for="demoDob">Date of Birth</label><input class="dash-input" type="date" id="demoDob"/></div>
+      <div><label class="fl2" for="demoDob">Date of Birth</label><input class="dash-input" type="date" id="demoDob"/></div>
+      <div><label class="fl2" for="demoContact">Mobile Number</label><input class="dash-input" type="tel" id="demoContact" maxlength="11" placeholder="09XXXXXXXXX"/></div>
       <div><label class="fl2" for="demoSex">Sex-at-Birth</label><select class="dash-input" id="demoSex"><option value="">Unspecified</option><option value="Male">Male</option><option value="Female">Female</option></select></div>
       <div><label class="fl2" for="demoCivilStatus">Civil Status</label><select class="dash-input" id="demoCivilStatus"><option value="">Unspecified</option><option value="Single">Single</option><option value="Married">Married</option><option value="Widowed">Widowed</option><option value="Separated">Separated</option></select></div>
+      <div><label class="fl2" for="demoFamilySize">Household Size</label><input class="dash-input" type="number" id="demoFamilySize" min="1" max="30"/></div>
+      <div><label class="fl2" for="demoLandmark">Nearest Landmark</label><input class="dash-input" id="demoLandmark" maxlength="100"/></div>
+      <div style="grid-column:span 2;"><label class="fl2" for="demoAddress">Full Address</label><input class="dash-input" id="demoAddress" maxlength="200"/></div>
+      <div style="grid-column:span 2;">
+        <label class="fl2">Vulnerability Categories (select all applicable; Senior requires age 60+)</label>
+        <div id="demoVtagsWrap" class="dash-input" style="height:auto;padding:8px 10px;background:#fff;display:flex;flex-wrap:wrap;gap:8px 14px;">
+          <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;font-weight:700;cursor:pointer;"><input type="checkbox" class="demo-vtag-cb" value="none"/> Regular Household</label>
+          <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;font-weight:700;cursor:pointer;"><input type="checkbox" class="demo-vtag-cb" value="indigent"/> Indigent / 4Ps</label>
+          <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;font-weight:700;cursor:pointer;"><input type="checkbox" class="demo-vtag-cb" value="pwd"/> PWD</label>
+          <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;font-weight:700;cursor:pointer;"><input type="checkbox" class="demo-vtag-cb" value="senior"/> Senior Citizen (60+)</label>
+          <label style="display:flex;align-items:center;gap:5px;font-size:.8rem;font-weight:700;cursor:pointer;"><input type="checkbox" class="demo-vtag-cb" value="disaster"/> Disaster-Affected</label>
+        </div>
+      </div>
+      <div id="demoMembersSection" style="grid-column:span 2;display:none;">
+        <label class="fl2">Dependent Household Members</label>
+        <div id="demoMembersWrap" style="display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;padding-right:4px;"></div>
+      </div>
     </div>
-    <div class="modal-actions"><button class="modal-btn-close" id="demoCancel">Cancel</button><button class="bs" id="demoSave" style="margin:0;flex:1;">Save Demographics</button></div>
+    <div class="modal-actions"><button class="modal-btn-close" id="demoCancel">Cancel</button><button class="bs" id="demoSave" style="margin:0;flex:1;">Save Profile</button></div>
   </div>
 </div>
 
@@ -808,8 +837,15 @@
           <label class="fl2">Time</label>
           <input class="dash-input" type="time" id="evtTime"/>
         </div>
+        <div id="evtRationingWrap" style="grid-column:span 2;">
+          <label class="fl2" for="evtRationingMode">Pack Rationing Mode</label>
+          <select class="dash-input" id="evtRationingMode">
+            <option value="fixed">Fixed Pack per Household (1x)</option>
+            <option value="tiered">Family-Size Tiers (1-3: 1x, 4-6: 2x, 7+: 3x)</option>
+          </select>
+        </div>
         <div id="evtItemsWrap" style="grid-column:span 2;">
-          <label class="fl2">Items given to each household (leave 0 to exclude)</label>
+          <label class="fl2">Items given per household (1x base pack, leave 0 to exclude)</label>
           <div id="evtItemsList" class="evt-items-grid"><span style="grid-column:span 2;font-weight:600;font-style:italic;color:var(--text-muted);">Add inventory items first.</span></div>
         </div>
         <div style="grid-column:span 2;"><label class="fl2">Description</label><textarea class="dash-input" id="evtDesc" rows="2" placeholder="Details about this event..." style="resize:vertical;height:70px;line-height:1.5;"></textarea></div>
@@ -1166,7 +1202,6 @@
     <p class="ssu">Verified database statistics, automatic checks and AI observations — turned into reports for barangay officials. No personal information is used or shown.</p>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
       <div class="ai-gw" id="aiGateway" style="flex:1;margin-bottom:0;"></div>
-      <button class="bsec" id="aiConfigKeyBtn" type="button" style="padding:8px 16px;font-size:.78rem;font-weight:700;border-radius:6px;cursor:pointer;background:#2d5a27;color:#fff;border:1px solid #2d5a27;white-space:nowrap;">Configure AI Key</button>
     </div>
     <div class="ai-cards" id="aiSnapshot"></div>
     <div class="grid-2">
@@ -1194,32 +1229,6 @@
     <div id="aiReportWrap" hidden>
       <div class="ai-toolbar"><button type="button" class="tbn mk" id="aiPrintBtn">Print report</button><button type="button" class="tbn mk" id="aiPdfBtn">Download PDF</button></div>
       <article class="rp" id="aiReportView"></article>
-    </div>
-
-    <!-- Configure AI Key Modal -->
-    <div class="modal-overlay" id="aiKeyModal">
-      <div class="modal-box" style="max-width:500px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;border-bottom:1px solid var(--line);padding-bottom:8px;">
-          <h3 style="margin:0;font-size:1.05rem;color:#1e4a17;font-weight:800;">Configure Google Gemini AI Key</h3>
-          <button type="button" id="aiKeyModalClose" class="tbn" style="cursor:pointer;border:none;background:none;font-size:1.1rem;color:#555;">[X]</button>
-        </div>
-        <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:14px;line-height:1.5;">
-          Paste your free Google AI Studio API key below. It will be saved securely to your Firebase database under system settings so all administrators across all devices can generate live AI reports.
-        </p>
-        <div class="fg" style="margin-bottom:14px;">
-          <label class="fl" for="geminiApiKeyInput">Google Gemini API Key</label>
-          <div class="fw">
-            <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." style="font-family:monospace;" />
-            <button class="tp" id="toggleAiKey" tabindex="-1" type="button">Show</button>
-          </div>
-          <div id="aiKeyHelp" style="font-size:.72rem;color:var(--text-pale);margin-top:4px;">Get a free key at aistudio.google.com/app/apikey (no credit card required).</div>
-        </div>
-        <div id="aiKeyStatusMsg" style="font-size:.8rem;margin-bottom:12px;display:none;"></div>
-        <div style="display:flex;gap:10px;justify-content:flex-end;">
-          <button class="tbn" id="aiKeyClearBtn" type="button" style="background:#fce8e6;color:#c5221f;border:1px solid #fad2cf;padding:8px 14px;border-radius:6px;font-size:.8rem;cursor:pointer;">Clear Key</button>
-          <button class="bs" id="aiKeySaveBtn" type="button" style="width:auto;margin:0;padding:8px 20px;font-size:.8rem;cursor:pointer;">Save and Connect</button>
-        </div>
-      </div>
     </div>
   </section>
 

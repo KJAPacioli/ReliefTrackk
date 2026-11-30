@@ -192,69 +192,24 @@
     return { lists: lists, dropped: dropped };
   }
 
-  var GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'];
-
-  function callGeminiApi(apiKey, type, partData) {
-    var prompt = SYSTEM_PROMPT + '\n\n' + (FOCUS[type] || '') + '\n<data>\n' + JSON.stringify(partData) + '\n</data>';
-    var body = {
-      contents: [{
-        parts: [{ text: prompt }]
-      }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json'
-      }
-    };
-
-    function tryModel(idx) {
-      if (idx >= GEMINI_MODELS.length) {
-        return Promise.reject(new Error('None of the supported Gemini models could be reached.'));
-      }
-      var modelName = GEMINI_MODELS[idx];
-      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(apiKey);
-      return fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      }).then(function (res) {
-        if (!res.ok) {
-          return res.json().catch(function () { return {}; }).then(function (errObj) {
-            var msg = (errObj && errObj.error && errObj.error.message) || ('The AI service returned an error (' + res.status + ').');
-            if (res.status === 404 || /not found/i.test(msg)) {
-              return tryModel(idx + 1);
-            }
-            throw new Error(msg);
-          });
-        }
-        return res.json();
-      }).then(function (data) {
-        var cand = data && data.candidates && data.candidates[0];
-        var text = cand && cand.content && cand.content.parts && cand.content.parts[0] && cand.content.parts[0].text;
-        if (!text) throw new Error('The AI response was empty.');
-        var a = text.indexOf('{'), b = text.lastIndexOf('}');
-        if (a < 0 || b <= a) throw new Error('The AI response could not be understood.');
-        var parsed = JSON.parse(text.slice(a, b + 1));
-        return { json: parsed, stopReason: cand.finishReason, modelName: modelName };
-      });
-    }
-
-    return tryModel(0);
-  }
-
   // ── controller ─────────────────────────────────────────────────────────
   var state = { report: null, model: null, busy: false };
   function setStatus(msg, kind) { var s = $('aiStatus'); if (!s) return; s.textContent = msg || ''; s.className = 'ai-status' + (kind ? ' ' + kind : ''); }
   function gatewayLine() {
     var g = $('aiGateway'); if (!g) return;
     var on = isAiGatewayAvailable();
-    var hasGemini = !!(typeof getStoredGeminiKey === 'function' && getStoredGeminiKey());
     g.className = 'ai-gw' + (on ? '' : ' off');
-    if (hasGemini) {
-      g.textContent = 'AI service connected (Google Gemini 2.5 Flash) — reports include live AI observations and recommendations.';
-    } else if (on) {
-      g.textContent = 'AI service connected — reports include AI observations and recommendations.';
+    if (on) {
+      g.textContent = 'AI service connected (Server-side Gemini — protected by Vercel env & admin auth).';
     } else {
-      g.textContent = 'AI service not connected — click "Configure AI Key" to add your free Google Gemini API key.';
+      g.textContent = 'AI service not connected — configure server-side GEMINI_API_KEY in Vercel Environment Variables or Firebase Functions.';
+      if (typeof checkAiServiceStatus === 'function') {
+        checkAiServiceStatus().then(function (st) {
+          if (!g || !st || !st.configured) return;
+          g.className = 'ai-gw';
+          g.textContent = 'AI service connected (Server-side Gemini — protected by Vercel env & admin auth).';
+        }).catch(function () {});
+      }
     }
   }
 
@@ -264,40 +219,9 @@
     if (!ReliefStats.isReportType(type)) return Promise.reject(new Error('Unknown report type'));
     state.busy = true; var btn = $('aiGenBtn'); if (btn) btn.disabled = true; gatewayLine(); setStatus('Reading the database…', '');
     var title = ReliefStats.REPORT_TYPES[type].title;
-    var geminiKey = (typeof getStoredGeminiKey === 'function') ? getStoredGeminiKey() : '';
     var p;
-
-    if (geminiKey) {
-      setStatus('Analysing real database data with Gemini AI…', '');
-      p = buildLocalReportStats().then(function (full) {
-        var part = ReliefStats.forReport(full, type);
-        var base = { reportType: type, title: title, generatedAtMs: Date.now(), stats: part, source: 'device' };
-        var secs = ReliefStats.REPORT_TYPES[type].sections;
-        var okSecs = secs.filter(function (s) { return full.sufficiency[s] && full.sufficiency[s].ok; });
-        if (!okSecs.length) {
-          base.ai = { skipped: true, reason: 'Insufficient data: ' + secs.map(function (s) { return full.sufficiency[s] && full.sufficiency[s].note; }).filter(Boolean).join(' ') };
-          return base;
-        }
-
-        return callGeminiApi(geminiKey, type, part).then(function (res) {
-          var jsonStr = JSON.stringify(part);
-          var allowed = new Set(numbersIn(jsonStr));
-          [0, 1, 2, 3, 4, 5].forEach(function (n) { allowed.add(n); });
-          var v = validateAiOutput(res.json, allowed);
-          base.ai = Object.assign({}, v.lists, {
-            dropped: v.dropped,
-            model: res.modelName || 'gemini-2.5-flash',
-            truncated: res.stopReason === 'MAX_TOKENS'
-          });
-          return base;
-        }).catch(function (e) {
-          base.ai = null;
-          base.aiError = (e && e.message) || 'The AI request failed.';
-          return base;
-        });
-      });
-    } else if (isAiGatewayAvailable()) {
-      setStatus('Analysing real database data with AI… this can take up to a minute.', '');
+    if (isAiGatewayAvailable()) {
+      setStatus('Analysing real database data with server-side Gemini AI… this can take up to a minute.', '');
       p = requestAiReport(type).catch(function (e) {                   // refusals (permission, limits) are shown; the statistics are still produced locally
         return buildLocalReportStats().then(function (full) { return { reportType: type, title: title, generatedAtMs: Date.now(), stats: ReliefStats.forReport(full, type), source: 'device', ai: null, aiError: (e && e.message) || 'The AI request failed.' }; });
       });
@@ -340,110 +264,9 @@
     });
   }
 
-  function setupKeyModal() {
-    var btn = $('aiConfigKeyBtn'), modal = $('aiKeyModal'), close = $('aiKeyModalClose');
-    var input = $('geminiApiKeyInput'), toggle = $('toggleAiKey'), save = $('aiKeySaveBtn'), clear = $('aiKeyClearBtn'), status = $('aiKeyStatusMsg');
-    if (!btn || !modal) return;
-
-    btn.addEventListener('click', function () {
-      if (input) input.value = (typeof getStoredGeminiKey === 'function') ? getStoredGeminiKey() : '';
-      if (status) { status.style.display = 'none'; status.textContent = ''; }
-      modal.classList.add('open');
-      modal.style.display = 'flex';
-      if (input) input.focus();
-    });
-
-    function closeModal() {
-      modal.classList.remove('open');
-      modal.style.display = 'none';
-      if (status) { status.style.display = 'none'; status.textContent = ''; }
-    }
-
-    if (close) close.addEventListener('click', closeModal);
-    modal.addEventListener('click', function (e) {
-      if (e.target === modal) closeModal();
-    });
-
-    if (toggle && input) {
-      toggle.addEventListener('click', function () {
-        if (input.type === 'password') {
-          input.type = 'text';
-          toggle.textContent = 'Hide';
-        } else {
-          input.type = 'password';
-          toggle.textContent = 'Show';
-        }
-      });
-    }
-
-    if (save && input) {
-      save.addEventListener('click', function () {
-        var val = input.value.trim();
-        if (!val) {
-          if (status) {
-            status.style.display = 'block';
-            status.style.color = '#c5221f';
-            status.textContent = 'Please enter an API key or click Clear Key to remove.';
-          }
-          return;
-        }
-        if (val.length < 15) {
-          if (status) {
-            status.style.display = 'block';
-            status.style.color = '#c5221f';
-            status.textContent = 'Please enter a valid Google Gemini API key.';
-          }
-          return;
-        }
-        save.disabled = true;
-        if (typeof saveGeminiKey === 'function') {
-          saveGeminiKey(val).then(function () {
-            save.disabled = false;
-            gatewayLine();
-            if (status) {
-              status.style.display = 'block';
-              status.style.color = '#1e7e34';
-              status.textContent = 'API key saved and synced to Firebase successfully.';
-            }
-            setTimeout(closeModal, 1200);
-          }).catch(function (err) {
-            save.disabled = false;
-            if (status) {
-              status.style.display = 'block';
-              status.style.color = '#c5221f';
-              status.textContent = 'Could not save key: ' + (err && err.message);
-            }
-          });
-        }
-      });
-    }
-
-    if (clear) {
-      clear.addEventListener('click', function () {
-        if (input) input.value = '';
-        if (typeof saveGeminiKey === 'function') {
-          saveGeminiKey('').then(function () {
-            gatewayLine();
-            if (status) {
-              status.style.display = 'block';
-              status.style.color = '#1e7e34';
-              status.textContent = 'API key removed.';
-            }
-            setTimeout(closeModal, 1000);
-          });
-        }
-      });
-    }
-
-    window.onGeminiKeySync = function () {
-      gatewayLine();
-    };
-  }
-
   function init() {
     if (!$('aiGenBtn')) return;
     gatewayLine();
-    setupKeyModal();
     $('aiType').addEventListener('change', function () { var n = $('aiTypeNote'); if (n) n.textContent = TYPE_NOTE[$('aiType').value] || ''; });
     $('aiGenBtn').addEventListener('click', function () { generate($('aiType').value).catch(function () { /* shown in status */ }); });
     $('aiPrintBtn').addEventListener('click', function () { if (state.model) window.print(); });

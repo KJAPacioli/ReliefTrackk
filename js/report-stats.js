@@ -90,10 +90,27 @@
     return { status: days < 0 ? 'expired' : (days <= SOON_DAYS ? 'expiring' : 'good'), days: days };
   }
   function list(str) { return String(str || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function residentTags(r) {
+    var src = r && r.vulnerabilityTags != null && r.vulnerabilityTags !== '' ? r.vulnerabilityTags : (r && r.vulnerabilityStatus);
+    var raw = Array.isArray(src) ? src : String(src || '').split(',');
+    var seen = {}, out = [];
+    raw.forEach(function (x) {
+      var k = String(x || '').trim().toLowerCase();
+      if (CATEGORIES.indexOf(k) !== -1 && k !== 'none' && !seen[k]) { seen[k] = true; out.push(k); }
+    });
+    return out.length ? out : ['none'];
+  }
+  function rationMultiplier(familySize, rationingMode) {
+    if (rationingMode !== 'tiered') return 1;
+    var sz = Math.max(1, parseInt(familySize, 10) || 1);
+    if (sz >= 7) return 3;
+    if (sz >= 4) return 2;
+    return 1;
+  }
   /** Does a household fall inside an event's target group / purok / sitio? (mirrors claimRelief) */
   function inTarget(r, ev) {
-    var g = list(ev.targetGroup);
-    if (!(g.indexOf('all') !== -1 || g.indexOf(r.vulnerabilityStatus || 'none') !== -1)) return false;
+    var g = list(ev.targetGroup), rTags = residentTags(r);
+    if (!(g.indexOf('all') !== -1 || rTags.some(function (t) { return g.indexOf(t) !== -1; }))) return false;
     var pk = list(ev.targetPurok);
     if (pk.indexOf('all') === -1) {
       var p = purokOf(r);
@@ -129,17 +146,19 @@
     var claimsByEvent = {}; claimRows.forEach(function (c) { claimsByEvent[c.eid] = (claimsByEvent[c.eid] || 0) + 1; });
 
     // beneficiaries
-    var hh = residents.length, members = 0, eligible = 0, revoked = 0, idv = 0, pendingApproval = 0, byCat = {};
+    var hh = residents.length, members = 0, eligible = 0, revoked = 0, idv = 0, pendingApproval = 0, vulnerable = 0, byCat = {};
     CATEGORIES.forEach(function (c) { byCat[c] = 0; });
     var months = {};
     residents.forEach(function (r) {
-      members += Math.max(1, parseInt(r.familySize, 10) || 1);
+      var listedMembers = arr(r.members).length;
+      members += Math.max(listedMembers ? listedMembers + 1 : 1, parseInt(r.familySize, 10) || 1);
       if (r.eligible && !r.revoked) eligible++; if (r.revoked) revoked++; if (r.idVerified) idv++;
       if (!r.eligible && !r.revoked && !r.approvedBy && r.idPhotoStatus !== 'rejected') pendingApproval++;
-      var c = CATEGORIES.indexOf(r.vulnerabilityStatus) !== -1 ? r.vulnerabilityStatus : 'none'; byCat[c]++;
+      var rTags = residentTags(r);
+      rTags.forEach(function (c) { byCat[c]++; });
+      if (rTags.indexOf('none') === -1) vulnerable++;
       var ms = toMs(r.registeredAt); if (!isNaN(ms)) { var mo = monthOf(ms); months[mo] = (months[mo] || 0) + 1; }
     });
-    var vulnerable = hh - byCat.none;
     var beneficiaries = {
       households: hh, members: members, avgFamilySize: hh ? Math.round(members / hh * 10) / 10 : 0,
       eligible: eligible, pendingApproval: pendingApproval, revoked: revoked, idVerified: idv, idVerifiedPct: pct(idv, hh),
@@ -220,7 +239,7 @@
     var stats = { meta: { todayStr: today, generatedAtMs: nowMs, barangay: opts.barangay || 'Barangay Sta. Fe, San Marcelino, Zambales', lowStockPct: LOW_PCT, soonDays: SOON_DAYS },
       beneficiaries: beneficiaries, puroks: puroks, inventory: inv, distribution: distribution, sufficiency: sufficiency };
     var invById = {}; inventory.forEach(function (i) { if (i && i.id) invById[i.id] = i; });
-    inv.possibleShortages = shortages(events, residents, claimsByEvent, invById);
+    inv.possibleShortages = shortages(events, residents, claimsByEvent, invById, claims);
     stats.checks = checks(stats);
     return stats;
   }
@@ -228,12 +247,22 @@
   // ── rule-based checks (deterministic; NOT AI) ───────────────────────────
   function names(list, n) { return list.slice(0, n || 4).map(function (x) { return x.name; }).join(', ') + (list.length > (n || 4) ? ' and ' + (list.length - (n || 4)) + ' more' : ''); }
   /** Items still needed by upcoming/ongoing distributions (per-household quantity x eligible households not yet served) vs what is in stock. */
-  function shortages(events, residents, claimsByEvent, invById) {
+  function shortages(events, residents, claimsByEvent, invById, claimsByEventMap) {
     var need = {}, label = {};
+    claimsByEventMap = claimsByEventMap || {};
     events.forEach(function (ev) {
       if (ev.category !== 'distribution' || (ev.status !== 'upcoming' && ev.status !== 'ongoing') || !ev.items) return;
-      var tgt = residents.filter(function (r) { return r.eligible && !r.revoked && inTarget(r, ev); }).length, left = Math.max(0, tgt - (claimsByEvent[ev.id] || 0));
-      Object.keys(ev.items).forEach(function (k) { var it = ev.items[k] || {}; need[k] = (need[k] || 0) + left * num(it.qty); label[k] = { name: safeText(it.name), unit: safeText(it.unit, 20) }; });
+      var targeted = residents.filter(function (r) { return r.eligible && !r.revoked && inTarget(r, ev); });
+      var totalUnitsNeeded;
+      if (ev.rationingMode === 'tiered') {
+        var evClaims = claimsByEventMap[ev.id] || {};
+        totalUnitsNeeded = targeted.reduce(function (sum, r) {
+          return evClaims[r.id] ? sum : sum + rationMultiplier(r.familySize, 'tiered');
+        }, 0);
+      } else {
+        totalUnitsNeeded = Math.max(0, targeted.length - (claimsByEvent[ev.id] || 0));
+      }
+      Object.keys(ev.items).forEach(function (k) { var it = ev.items[k] || {}; need[k] = (need[k] || 0) + totalUnitsNeeded * num(it.qty); label[k] = { name: safeText(it.name), unit: safeText(it.unit, 20) }; });
     });
     return Object.keys(need).filter(function (k) { return invById[k] && need[k] > num(invById[k].remainingQty); })
       .map(function (k) { return { name: label[k].name, unit: label[k].unit, need: need[k], remaining: num(invById[k].remainingQty) }; });
@@ -269,5 +298,5 @@
     return out;
   }
 
-  return { PUROKS: PUROKS, SITIOS_BY_PUROK: SITIOS_BY_PUROK, CATEGORIES: CATEGORIES, REPORT_TYPES: REPORT_TYPES, SOON_DAYS: SOON_DAYS, build: build, forReport: forReport, isReportType: isReportType, purokOf: purokOf, sitioOf: sitioOf, canonicalSitio: canonicalSitio, expiryStatus: expiryStatus, cleanExpiry: cleanExpiry, inTarget: inTarget, safeText: safeText, dayOf: dayOf };
+  return { PUROKS: PUROKS, SITIOS_BY_PUROK: SITIOS_BY_PUROK, CATEGORIES: CATEGORIES, REPORT_TYPES: REPORT_TYPES, SOON_DAYS: SOON_DAYS, build: build, forReport: forReport, isReportType: isReportType, purokOf: purokOf, sitioOf: sitioOf, canonicalSitio: canonicalSitio, residentTags: residentTags, rationMultiplier: rationMultiplier, expiryStatus: expiryStatus, cleanExpiry: cleanExpiry, inTarget: inTarget, safeText: safeText, dayOf: dayOf };
 });

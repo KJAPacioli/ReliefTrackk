@@ -19,8 +19,8 @@
  */
 const stats = require('./report-stats');
 
-const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
-const ANTHROPIC_VERSION = '2023-06-01';
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const DEFAULT_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash'];
 const LISTS = ['observations', 'trends', 'warnings', 'recommendations', 'areasNeedingAssistance', 'insufficientData'];
 const MAX_ITEMS = 6, MAX_TEXT = 320;
 
@@ -71,9 +71,57 @@ function validateAiOutput(raw, allowedNumbers) {
   return { lists, dropped };
 }
 
+function buildUserPayload(type, partData) {
+  return (FOCUS[type] || '') + '\n<data>\n' + JSON.stringify(partData) + '\n</data>';
+}
+
+async function callGeminiModel(doFetch, opts) {
+  const apiKey = String((opts && opts.apiKey) || '').trim();
+  const modelName = (opts && opts.model) || DEFAULT_GEMINI_MODELS[0];
+  const models = opts && opts.allowFallback === false ? [modelName] : [modelName].concat(DEFAULT_GEMINI_MODELS.filter((m) => m !== modelName));
+  const payloadText = SYSTEM_PROMPT + '\n\n' + opts.payload;
+  const timeoutMs = (opts && opts.timeoutMs) || 60000;
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: payloadText }] }],
+    generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+  });
+
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let resp;
+    try {
+      resp = await doFetch(GEMINI_BASE_URL + encodeURIComponent(m) + ':generateContent', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: body
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      return { error: e && e.name === 'AbortError' ? 'The AI service took too long to respond.' : 'The AI service could not be reached.' };
+    }
+    clearTimeout(timer);
+    if (!resp.ok) {
+      if (resp.status === 404 && i < models.length - 1) continue;
+      return { error: 'The AI service returned an error (' + resp.status + ').' };
+    }
+    let j; try { j = await resp.json(); } catch (e) { return { error: 'The AI service sent an unreadable response.' }; }
+    const cand = j && Array.isArray(j.candidates) ? j.candidates[0] : null;
+    const text = cand && cand.content && Array.isArray(cand.content.parts)
+      ? cand.content.parts.map((p) => (p && p.text) || '').join('')
+      : '';
+    const a = text.indexOf('{'), b = text.lastIndexOf('}');
+    if (a < 0 || b <= a) return { error: 'The AI response could not be understood.' };
+    try {
+      return { json: JSON.parse(text.slice(a, b + 1)), modelName: m, stopReason: cand && cand.finishReason };
+    } catch (e) { return { error: 'The AI response could not be understood.' }; }
+  }
+  return { error: 'None of the supported Gemini models could be reached.' };
+}
+
 function createAiCore(deps) {
   const db = deps.db, doFetch = deps.fetch, now = deps.now || (() => Date.now());
-  const cfg = Object.assign({ apiKey: '', model: 'claude-sonnet-4-6', maxTokens: 1600, timeoutMs: 60000, hourlyLimit: 10, dailyCap: 200 }, deps.config || {});
+  const cfg = Object.assign({ apiKey: '', model: 'gemini-2.5-flash', maxTokens: 1600, timeoutMs: 60000, hourlyLimit: 10, dailyCap: 200 }, deps.config || {});
   const val = (path) => db.ref(path).once('value').then((s) => (s.exists() ? s.val() : null));
 
   async function requireAdmin(ctx) {
@@ -99,22 +147,13 @@ function createAiCore(deps) {
   }
 
   async function callModel(payload) {
-    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), cfg.timeoutMs);
-    let resp;
-    try {
-      resp = await doFetch(ANTHROPIC_URL, {
-        method: 'POST', signal: ctrl.signal,
-        headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': ANTHROPIC_VERSION },
-        body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, temperature: 0.2, system: SYSTEM_PROMPT, messages: [{ role: 'user', content: payload }] })
-      });
-    } catch (e) { return { error: e && e.name === 'AbortError' ? 'The AI service took too long to respond.' : 'The AI service could not be reached.' }; }
-    finally { clearTimeout(timer); }
-    if (!resp.ok) return { error: 'The AI service returned an error (' + resp.status + ').' };
-    let j; try { j = await resp.json(); } catch (e) { return { error: 'The AI service sent an unreadable response.' }; }
-    const text = (Array.isArray(j && j.content) ? j.content : []).filter((b) => b && b.type === 'text').map((b) => b.text).join('');
-    const a = text.indexOf('{'), b = text.lastIndexOf('}');
-    if (a < 0 || b <= a) return { error: 'The AI response could not be understood.' };
-    try { return { json: JSON.parse(text.slice(a, b + 1)), stopReason: j.stop_reason }; } catch (e) { return { error: 'The AI response could not be understood.' }; }
+    return callGeminiModel(doFetch, {
+      apiKey: cfg.apiKey,
+      model: cfg.model,
+      timeoutMs: cfg.timeoutMs,
+      payload: payload,
+      allowFallback: false
+    });
   }
 
   /** data: { reportType } */
@@ -137,17 +176,17 @@ function createAiCore(deps) {
     const dayKey = 'day_' + new Date(now()).toISOString().slice(0, 10).replace(/-/g, '');
     if (!(await limit(dayKey, cfg.dailyCap, 86400000))) return Object.assign(base, { ai: null, aiError: 'The daily AI report limit was reached. The statistics below are still accurate.' });
 
+    const payload = buildUserPayload(type, part);
     const json = JSON.stringify(part);
-    const payload = FOCUS[type] + '\n<data>\n' + json + '\n</data>';
     const res = await callModel(payload);
     if (res.error) return Object.assign(base, { ai: null, aiError: res.error });
 
     const allowed = new Set(numbersIn(json)); [0, 1, 2, 3, 4, 5].forEach((n) => allowed.add(n));   // 0-5: Purok numbers and "none"
     const v = validateAiOutput(res.json, allowed);
-    return Object.assign(base, { ai: Object.assign({}, v.lists, { dropped: v.dropped, model: cfg.model, truncated: res.stopReason === 'max_tokens' }) });
+    return Object.assign(base, { ai: Object.assign({}, v.lists, { dropped: v.dropped, model: res.modelName || cfg.model, truncated: res.stopReason === 'MAX_TOKENS' }) });
   }
 
   return { generateAiReport };
 }
 
-module.exports = { createAiCore, AiError, validateAiOutput, numbersIn, SYSTEM_PROMPT };
+module.exports = { createAiCore, AiError, validateAiOutput, numbersIn, callGeminiModel, buildUserPayload, SYSTEM_PROMPT, FOCUS, GEMINI_BASE_URL, DEFAULT_GEMINI_MODELS };

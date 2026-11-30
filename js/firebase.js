@@ -312,14 +312,18 @@ function getAuditTrail() {
 //  PUBLIC RESIDENT PORTAL (no login; private data never readable)
 // ═════════════════════════════════════════════════════════════
 function portalProjection(r) {
+  var tags = normalizeVulnerabilityTags(r && r.vulnerabilityTags, r && r.vulnerabilityStatus);
   var p = {
+    residentId: clean(r && r.id, 60),
     name: clean(r.name, 120), address: clean(r.address, 200), purok: clean(r.purok, 80), sitio: clean(r.sitio, 80), contact: clean(r.contact, 30),
-    familySize: r.familySize || 1, vulnerabilityStatus: r.vulnerabilityStatus || 'none',
+    familySize: r.familySize || 1, vulnerabilityStatus: tags.primary, vulnerabilityTags: tags.tagsStr,
     idType: clean(r.idType, 30), idVerified: !!r.idVerified, eligible: !!r.eligible,
     eligibilityReason: clean(r.eligibilityReason, 120), revoked: !!r.revoked,
     idPhotoStatus: r.idPhotoStatus || 'none',
     idPhotoRejectReason: clean(r.idPhotoRejectReason, 200)
   };
+  var mems = cleanMembers(r && r.members);
+  if (mems && mems.length) p.members = mems;
   if (r.lastClaimTitle) p.lastClaimTitle = clean(r.lastClaimTitle, 150);
   if (r.lastClaimAt) p.lastClaimAt = r.lastClaimAt;
   if (r.claims) p.claims = r.claims;
@@ -328,6 +332,88 @@ function portalProjection(r) {
 
 var SEX_OPTIONS = ['Male', 'Female'];
 var CIVIL_STATUS_OPTIONS = ['Single', 'Married', 'Widowed', 'Separated'];
+var VULN_KEYS = ['indigent', 'pwd', 'senior', 'disaster'];
+function normalizeVulnerabilityTags(tagsInput, fallbackSingle) {
+  var raw = [];
+  if (Array.isArray(tagsInput)) raw = tagsInput;
+  else if (typeof tagsInput === 'string' && tagsInput.trim()) raw = tagsInput.split(',');
+  else if (fallbackSingle && fallbackSingle !== 'none') raw = [fallbackSingle];
+  var seen = {}, tags = [];
+  raw.forEach(function (x) {
+    var k = String(x || '').trim().toLowerCase();
+    if (VULN_KEYS.indexOf(k) !== -1 && !seen[k]) { seen[k] = true; tags.push(k); }
+  });
+  if (!tags.length && fallbackSingle && VULN_KEYS.indexOf(String(fallbackSingle).trim().toLowerCase()) !== -1) {
+    tags.push(String(fallbackSingle).trim().toLowerCase());
+  }
+  return {
+    tags: tags.length ? tags : ['none'],
+    tagsStr: tags.length ? tags.join(',') : 'none',
+    primary: tags.length ? tags[0] : 'none'
+  };
+}
+function residentTags(r) {
+  return normalizeVulnerabilityTags(r && r.vulnerabilityTags, r && r.vulnerabilityStatus).tags;
+}
+function residentTagsString(r) {
+  return normalizeVulnerabilityTags(r && r.vulnerabilityTags, r && r.vulnerabilityStatus).tagsStr;
+}
+function residentHasTag(r, tag) {
+  return residentTags(r).indexOf(tag) !== -1;
+}
+function rationMultiplier(familySize, rationingMode) {
+  if (rationingMode !== 'tiered') return 1;
+  var sz = Math.max(1, parseInt(familySize, 10) || 1);
+  if (sz >= 7) return 3;
+  if (sz >= 4) return 2;
+  return 1;
+}
+function arrFromObj(x) {
+  if (Array.isArray(x)) return x;
+  if (x && typeof x === 'object') return Object.keys(x).sort(function (a, b) { return Number(a) - Number(b); }).map(function (k) { return x[k]; });
+  return [];
+}
+function cleanMembers(rawList) {
+  if (rawList === undefined || rawList === null || rawList === '') return [];
+  var list = arrFromObj(rawList);
+  if (list.length > 29) return null;
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var m = list[i];
+    if (!m || typeof m !== 'object') return null;
+    var sp = splitResidentName({ firstName: m.firstName, middleName: m.middleName, lastName: m.lastName, suffix: m.suffix, name: m.name });
+    var fullName = clean(m.name || [sp.firstName, sp.middleName, sp.lastName, sp.suffix].filter(Boolean).join(' '), 120);
+    if (!fullName || fullName.length < 2) return null;
+    var dob = cleanDateOfBirth(m.dateOfBirth);
+    if (dob === null) return null;
+    var sx = String(m.sexAtBirth || '').trim();
+    if (sx && SEX_OPTIONS.indexOf(sx) === -1) return null;
+    var cs = String(m.civilStatus || '').trim();
+    if (cs && CIVIL_STATUS_OPTIONS.indexOf(cs) === -1) return null;
+    var row = { name: fullName, dateOfBirth: dob, sexAtBirth: sx };
+    if (sp.firstName) row.firstName = sp.firstName;
+    if (sp.middleName) row.middleName = sp.middleName;
+    if (sp.lastName) row.lastName = sp.lastName;
+    if (sp.suffix) row.suffix = sp.suffix;
+    if (cs) row.civilStatus = cs;
+    var rel = clean(m.relationship, 30);
+    if (rel) row.relationship = rel;
+    out.push(row);
+  }
+  return out;
+}
+function hasKnownMemberAges(headDob, members) {
+  if (cleanDateOfBirth(headDob)) return true;
+  return arrFromObj(members).some(function (m) { return !!(m && cleanDateOfBirth(m.dateOfBirth)); });
+}
+function hasSeniorEligibleAge(headDob, members) {
+  var hAge = computeAge(headDob);
+  if (hAge !== null && hAge >= 60) return true;
+  return arrFromObj(members).some(function (m) {
+    var a = m ? computeAge(m.dateOfBirth) : null;
+    return a !== null && a >= 60;
+  });
+}
 var AGE_BRACKETS = [
   { key: '0-12', label: '0 - 12 (Children)' },
   { key: '13-17', label: '13 - 17 (Youth / Minors)' },
@@ -412,6 +498,13 @@ function registerResident(data, pending) {
   if (sex && SEX_OPTIONS.indexOf(sex) === -1) return Promise.reject(fail('bad-sex'));
   var civilStatus = String(data.civilStatus || '').trim();
   if (civilStatus && CIVIL_STATUS_OPTIONS.indexOf(civilStatus) === -1) return Promise.reject(fail('bad-civil-status'));
+  var fsize = Math.min(30, Math.max(1, parseInt(data.familySize, 10) || 1));
+  var members = cleanMembers(data.members);
+  if (members === null) return Promise.reject(fail('bad-member'));
+  var vt = normalizeVulnerabilityTags(data.vulnerabilityTags, data.vulnerabilityStatus);
+  if (vt.tags.indexOf('senior') !== -1 && hasKnownMemberAges(dob, members) && !hasSeniorEligibleAge(dob, members)) {
+    return Promise.reject(fail('bad-senior-age', 'Senior Citizen category requires a household head or member aged 60 or above.'));
+  }
   var split = splitResidentName({
     firstName: data.firstName, middleName: data.middleName, lastName: data.lastName, suffix: data.suffix, name: data.name
   });
@@ -424,7 +517,8 @@ function registerResident(data, pending) {
   }).then(function (lk) {
     var resident = {
       id: rid, name: data.name, address: data.address, contact: data.contact,
-      purok: data.purok || '', sitio: sitioNorm, familySize: data.familySize, vulnerabilityStatus: data.vulnerabilityStatus,
+      purok: data.purok || '', sitio: sitioNorm, familySize: fsize,
+      vulnerabilityStatus: vt.primary, vulnerabilityTags: vt.tagsStr,
       householdHead: data.name, firstName: split.firstName, middleName: split.middleName,
       lastName: split.lastName, suffix: split.suffix,
       dateOfBirth: dob, sexAtBirth: sex, civilStatus: civilStatus,
@@ -434,6 +528,7 @@ function registerResident(data, pending) {
       idPhotoRejectReason: '',
       qrToken: token, lookupKey: lk, registeredAt: SERVER_TS, updatedAt: SERVER_TS
     };
+    if (members.length) resident.members = members;
     var landmarkVal = clean(data.landmark, 140);
     if (landmarkVal) resident.landmark = landmarkVal;
     if (data.idPhoto) {
@@ -526,7 +621,7 @@ function issuePortalAccess(r) {
 // ═════════════════════════════════════════════════════════════
 //  RESIDENTS (staff)
 // ═════════════════════════════════════════════════════════════
-var PORTAL_MIRROR = ['eligible', 'eligibilityReason', 'revoked', 'idVerified', 'idPhotoStatus', 'idPhotoRejectReason', 'purok', 'sitio'];
+var PORTAL_MIRROR = ['residentId', 'name', 'address', 'contact', 'familySize', 'eligible', 'eligibilityReason', 'revoked', 'idVerified', 'idPhotoStatus', 'idPhotoRejectReason', 'idType', 'vulnerabilityStatus', 'vulnerabilityTags', 'members', 'purok', 'sitio'];
 /** The ONLY purok choices in the whole system (registration, profiles, events, filters, reports). */
 var PUROK_OPTIONS = ['Purok 1', 'Purok 2', 'Purok 3', 'Purok 4', 'Purok 5'];
 /**
@@ -716,38 +811,108 @@ function updateResidentPurok(id, purok, sitio) {
     return db.ref().update(up).then(function () { return { changed: true }; });
   });
 }
-/** Admin: update split name parts and Barangay demographic fields (Birthdate, Sex-at-Birth, Civil Status). */
-function updateResidentDemographics(id, f) {
+/** Admin: update full resident profile (split names + synced full name, DOB/sex/civilStatus, contact + lookupKey, address/landmark, familySize/members, vulnerabilityTags) and sync to portal. */
+function updateResidentProfile(id, f) {
   f = f || {};
-  var dob = cleanDateOfBirth(f.dateOfBirth);
+  var dob = f.dateOfBirth !== undefined ? cleanDateOfBirth(f.dateOfBirth) : undefined;
   if (dob === null) return Promise.reject(fail('bad-dob'));
-  var sex = String(f.sexAtBirth || '').trim();
+  var sex = f.sexAtBirth !== undefined ? String(f.sexAtBirth || '').trim() : undefined;
   if (sex && SEX_OPTIONS.indexOf(sex) === -1) return Promise.reject(fail('bad-sex'));
-  var cs = String(f.civilStatus || '').trim();
+  var cs = f.civilStatus !== undefined ? String(f.civilStatus || '').trim() : undefined;
   if (cs && CIVIL_STATUS_OPTIONS.indexOf(cs) === -1) return Promise.reject(fail('bad-civil-status'));
+  var members = f.members !== undefined ? cleanMembers(f.members) : undefined;
+  if (members === null) return Promise.reject(fail('bad-member'));
+
   return getResidentById(id).then(function (r) {
     if (!r) throw fail('missing-resident');
+    var hasNameEdit = f.lastName !== undefined || f.firstName !== undefined || f.middleName !== undefined || f.suffix !== undefined || f.name !== undefined;
+    var sp = splitResidentName({
+      firstName: f.firstName !== undefined ? f.firstName : r.firstName,
+      middleName: f.middleName !== undefined ? f.middleName : r.middleName,
+      lastName: f.lastName !== undefined ? f.lastName : r.lastName,
+      suffix: f.suffix !== undefined ? f.suffix : r.suffix,
+      name: f.name !== undefined ? f.name : r.name
+    });
+    var nextName = hasNameEdit
+      ? (clean(f.name || [sp.firstName, sp.middleName, sp.lastName, sp.suffix].filter(Boolean).join(' '), 120) || r.name)
+      : r.name;
+    if (!nextName || nextName.length < 2) throw fail('bad-name');
+
+    var nextContact = f.contact !== undefined ? clean(f.contact, 30).replace(/[\s-]/g, '') : (r.contact || '');
+    if (f.contact !== undefined && nextContact && !isValidPHMobile(nextContact)) {
+      throw fail('bad-contact', 'Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).');
+    }
+
+    var nextDob = dob !== undefined ? dob : (r.dateOfBirth || '');
+    var nextSex = sex !== undefined ? sex : (r.sexAtBirth || '');
+    var nextCs = cs !== undefined ? cs : (r.civilStatus || '');
+    var nextFsize = f.familySize !== undefined ? Math.min(30, Math.max(1, parseInt(f.familySize, 10) || 1)) : (r.familySize || 1);
+    var nextMembers = members !== undefined ? members : cleanMembers(r.members);
+    var hasVEdit = f.vulnerabilityTags !== undefined || f.vulnerabilityStatus !== undefined;
+    var vt = hasVEdit
+      ? normalizeVulnerabilityTags(f.vulnerabilityTags, f.vulnerabilityStatus)
+      : normalizeVulnerabilityTags(r.vulnerabilityTags, r.vulnerabilityStatus);
+    if (vt.tags.indexOf('senior') !== -1 && hasKnownMemberAges(nextDob, nextMembers) && !hasSeniorEligibleAge(nextDob, nextMembers)) {
+      throw fail('bad-senior-age', 'Senior Citizen category requires a household head or member aged 60 or above.');
+    }
+
     var fields = {
-      firstName: clean(f.firstName, 60),
-      middleName: clean(f.middleName, 60),
-      lastName: clean(f.lastName, 60),
-      suffix: clean(f.suffix, 15),
-      dateOfBirth: dob,
-      sexAtBirth: sex,
-      civilStatus: cs,
+      firstName: sp.firstName,
+      middleName: sp.middleName,
+      lastName: sp.lastName,
+      suffix: sp.suffix,
+      name: nextName,
+      householdHead: nextName,
+      dateOfBirth: nextDob,
+      sexAtBirth: nextSex,
+      civilStatus: nextCs,
+      familySize: nextFsize,
+      vulnerabilityStatus: vt.primary,
+      vulnerabilityTags: vt.tagsStr,
       updatedAt: SERVER_TS
     };
-    var up = {};
-    addResidentUpdates(up, r, fields);
-    auditOps(up, 'UPDATE_DEMOGRAPHICS', 'resident', id, r.name + ': DOB ' + (dob || '-') + ', Sex ' + (sex || '-') + ', CS ' + (cs || '-'));
-    return db.ref().update(up).then(function () { return { updated: true, fields: fields }; });
+    if (f.members !== undefined) fields.members = nextMembers.length ? nextMembers : null;
+    if (f.contact !== undefined) fields.contact = nextContact;
+    if (f.address !== undefined) {
+      var nextAddr = clean(f.address, 200);
+      if (nextAddr.length < 5) throw fail('bad-address', 'Address must be at least 5 characters.');
+      fields.address = nextAddr;
+    }
+    if (f.landmark !== undefined) fields.landmark = clean(f.landmark, 140) || null;
+
+    var lookupUpdate = (r.qrToken && isValidPHMobile(nextContact))
+      ? phoneKeyFor(nextName, nextContact).then(function (newLk) {
+          if (newLk === r.lookupKey) return null;
+          return db.ref('lookup/' + newLk).once('value').then(function (ex) {
+            if (ex.exists() && ex.val() !== r.qrToken) {
+              throw fail('already-registered', 'Another household already uses that name and mobile number.');
+            }
+            return newLk;
+          });
+        })
+      : Promise.resolve(null);
+
+    return lookupUpdate.then(function (newLk) {
+      var up = {};
+      if (newLk) {
+        if (r.lookupKey) up['lookup/' + r.lookupKey] = null;
+        up['lookup/' + newLk] = r.qrToken;
+        fields.lookupKey = newLk;
+      }
+      addResidentUpdates(up, r, fields);
+      var actName = (f && f._auditAction) || 'UPDATE_PROFILE';
+      auditOps(up, actName, 'resident', id, nextName + ': profile updated');
+      return db.ref().update(up).then(function () { return { updated: true, fields: fields }; });
+    });
   });
 }
+function updateResidentDemographics(id, f) { return updateResidentProfile(id, Object.assign({}, f, { _auditAction: 'UPDATE_DEMOGRAPHICS' })); }
 function addResidentUpdates(up, r, fields) {
   Object.keys(fields).forEach(function (k) {
     up['residents/' + r.id + '/' + k] = fields[k];
     if (r.qrToken && PORTAL_MIRROR.indexOf(k) !== -1) up['portal/' + r.qrToken + '/' + k] = fields[k];
   });
+  if (r.qrToken && r.id) up['portal/' + r.qrToken + '/residentId'] = r.id;
 }
 function getResidents() { return db.ref('residents').once('value').then(snapToList); }
 function onResidentsChange(cb, errCb) { return listen(db.ref('residents'), snapToList, cb, errCb); }
@@ -800,31 +965,40 @@ function compressImageFile(file, maxDim, quality) {
   });
 }
 
-/** Resident submits an ID photo from their portal pass */
-function submitResidentIdPhoto(token, photoDataUrl, idType) {
+/** Resident submits/re-submits an ID photo (+ optional selfie) using their portal token without exposing /residents reads. */
+function submitResidentIdPhoto(token, photoDataUrl, idType, selfieDataUrl, residentIdHint) {
   if (!token || !photoDataUrl) return Promise.reject(fail('bad-photo'));
-  return getResidentByToken(token).then(function (r) {
-    if (!r) throw fail('missing-resident');
-    var up = {};
-    up['residents/' + r.id + '/idPhoto'] = photoDataUrl;
-    up['residents/' + r.id + '/idPhotoStatus'] = 'pending';
-    up['residents/' + r.id + '/idPhotoSubmittedAt'] = SERVER_TS;
-    up['residents/' + r.id + '/idPhotoRejectReason'] = '';
-    up['residents/' + r.id + '/updatedAt'] = SERVER_TS;
-    if (idType) up['residents/' + r.id + '/idType'] = clean(idType, 30);
+  return db.ref('portal/' + token).once('value').then(function (pSnap) {
+    var p = pSnap.exists() ? pSnap.val() : null;
+    var ridPromise = residentIdHint
+      ? Promise.resolve(residentIdHint)
+      : ((p && p.residentId) ? Promise.resolve(p.residentId) : getResidentByToken(token).then(function (r) { return r ? r.id : ''; }).catch(function () { return ''; }));
+    return ridPromise.then(function (rid) {
+      if (!p && !rid) throw fail('missing-resident');
+      var cleanType = idType ? clean(idType, 30) : ((p && p.idType) || 'Valid ID');
+      var up = {};
+      if (rid) {
+        up['residents/' + rid + '/idPhoto'] = photoDataUrl;
+        if (selfieDataUrl) up['residents/' + rid + '/selfiePhoto'] = selfieDataUrl;
+        up['residents/' + rid + '/idPhotoStatus'] = 'pending';
+        up['residents/' + rid + '/idPhotoSubmittedAt'] = SERVER_TS;
+        up['residents/' + rid + '/idPhotoRejectReason'] = '';
+        up['residents/' + rid + '/updatedAt'] = SERVER_TS;
+        if (idType) up['residents/' + rid + '/idType'] = cleanType;
+      }
+      up['portal/' + token + '/idPhotoStatus'] = 'pending';
+      up['portal/' + token + '/idPhotoRejectReason'] = '';
+      if (idType) up['portal/' + token + '/idType'] = cleanType;
 
-    up['portal/' + token + '/idPhotoStatus'] = 'pending';
-    up['portal/' + token + '/idPhotoRejectReason'] = '';
-    if (idType) up['portal/' + token + '/idType'] = clean(idType, 30);
-
-    up['idSubmissions/' + token] = {
-      residentId: r.id,
-      name: r.name,
-      idType: idType || r.idType || 'ID',
-      photo: photoDataUrl,
-      submittedAt: SERVER_TS
-    };
-    return db.ref().update(up);
+      var sub = {
+        idType: cleanType,
+        photo: photoDataUrl,
+        submittedAt: SERVER_TS
+      };
+      if (selfieDataUrl) sub.selfiePhoto = selfieDataUrl;
+      up['idSubmissions/' + token] = sub;
+      return db.ref().update(up);
+    });
   });
 }
 
@@ -997,12 +1171,13 @@ function recomputeEligibility() {
     var c = a[1], changed = 0, up = {};
     a[0].forEach(function (r) {
       if (r.approvedBy || r.revoked) return; // manual decisions are never overridden
-      var ok = false, reason = 'Pending admin approval', cat = r.vulnerabilityStatus;
-      if (cat === 'indigent' && c.includeIndigent) { ok = true; reason = 'Auto: Indigent / 4Ps'; }
-      if (cat === 'pwd' && c.includePWD) { ok = true; reason = 'Auto: PWD'; }
-      if (cat === 'senior' && c.includeSenior) { ok = true; reason = 'Auto: Senior Citizen'; }
-      if (cat === 'disaster' && c.includeDisaster) { ok = true; reason = 'Auto: Disaster-affected'; }
-      if (c.minFamilySize > 0 && (r.familySize || 1) >= c.minFamilySize) { ok = true; reason = 'Auto: Family size ' + r.familySize; }
+      var ok = false, reason = 'Pending admin approval', tags = residentTags(r);
+      var seniorOk = !hasKnownMemberAges(r.dateOfBirth, r.members) || hasSeniorEligibleAge(r.dateOfBirth, r.members);
+      if (tags.indexOf('indigent') !== -1 && c.includeIndigent) { ok = true; reason = 'Auto: Indigent / 4Ps'; }
+      else if (tags.indexOf('pwd') !== -1 && c.includePWD) { ok = true; reason = 'Auto: PWD'; }
+      else if (tags.indexOf('senior') !== -1 && c.includeSenior && seniorOk) { ok = true; reason = 'Auto: Senior Citizen'; }
+      else if (tags.indexOf('disaster') !== -1 && c.includeDisaster) { ok = true; reason = 'Auto: Disaster-affected'; }
+      if (!ok && c.minFamilySize > 0 && (r.familySize || 1) >= c.minFamilySize) { ok = true; reason = 'Auto: Family size ' + r.familySize; }
       if (ok && c.requireIdVerification && !r.idVerified) { ok = false; reason = 'ID not yet verified'; }
       if (ok !== !!r.eligible || reason !== r.eligibilityReason) {
         changed++; addResidentUpdates(up, r, { eligible: ok, eligibilityReason: reason, updatedAt: SERVER_TS });
@@ -1073,7 +1248,20 @@ function restockInventory(itemId, qty, newExpirationDate) {
     return db.ref().update(up);
   });
 }
-/** Edit an event's public details and targeting. Returns { id, changed:[fields] }. Targets are stored as 'all' or a comma list. */
+function cleanEventItems(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  var out = {};
+  Object.keys(raw).forEach(function (k) {
+    var it = raw[k];
+    if (!it || typeof it !== 'object') return;
+    var q = parseInt(it.qty, 10);
+    var name = clean(it.name, 80);
+    var unit = clean(it.unit, 20);
+    if (name && unit && q >= 1 && q <= 100000) out[k] = { name: name, unit: unit, qty: q };
+  });
+  return out;
+}
+/** Edit an event's public details, targeting, rationing mode, and items. Returns { id, changed:[fields] }. Targets are stored as 'all' or a comma list. */
 function updateEvent(id, f) {
   return db.ref('events/' + id).once('value').then(function (s) {
     if (!s.exists()) throw fail('missing-event');
@@ -1085,10 +1273,26 @@ function updateEvent(id, f) {
     var next = { title: clean(f.title, 120), description: clean(f.description, 1000), eventDate: f.eventDate, eventTime: f.eventTime || '',
       location: clean(f.location, 150) || 'Barangay Sta. Fe', targetGroup: clean(tg, 250) || 'all', targetPurok: clean(tp, 250) || 'all' };
     if (hasTsArg || (e.targetSitio != null && e.targetSitio !== 'all')) next.targetSitio = clean(ts, 250) || 'all';
+    if (f.rationingMode !== undefined) {
+      next.rationingMode = (f.rationingMode === 'tiered') ? 'tiered' : 'fixed';
+    } else if (e.rationingMode) {
+      next.rationingMode = e.rationingMode;
+    }
     if (!next.title || !/^\d{4}-\d{2}-\d{2}$/.test(next.eventDate || '') || (next.eventTime && !/^\d{2}:\d{2}$/.test(next.eventTime))) throw fail('bad-event');
+
     var up = {}, changed = [];
+    if (f.items !== undefined && e.category === 'distribution') {
+      var nextItems = cleanEventItems(f.items);
+      if (!Object.keys(nextItems).length) throw fail('no-items');
+      var prevItemsJson = JSON.stringify(cleanEventItems(e.items || {}));
+      if (prevItemsJson !== JSON.stringify(nextItems)) {
+        changed.push('items');
+        up['events/' + id + '/items'] = nextItems;
+      }
+    }
     Object.keys(next).forEach(function (k) {
-      if (String(e[k] == null ? ((k === 'targetGroup' || k === 'targetPurok' || k === 'targetSitio') ? 'all' : '') : e[k]) !== String(next[k])) { changed.push(k); up['events/' + id + '/' + k] = next[k]; }
+      var defVal = (k === 'targetGroup' || k === 'targetPurok' || k === 'targetSitio') ? 'all' : (k === 'rationingMode' ? 'fixed' : '');
+      if (String(e[k] == null ? defVal : e[k]) !== String(next[k])) { changed.push(k); up['events/' + id + '/' + k] = next[k]; }
     });
     if (!changed.length) return { id: id, changed: [] };
     up['events/' + id + '/updatedAt'] = SERVER_TS;
@@ -1206,10 +1410,11 @@ function getPublicDistributionEvents() {
 function onEventsChange(cb, errCb) {
   return listen(db.ref('events'), function (s) { return snapToList(s).sort(function (a, b) { return String(a.eventDate + (a.eventTime || '')).localeCompare(String(b.eventDate + (b.eventTime || ''))); }); }, cb, errCb);
 }
-function addEvent(title, description, category, eventDate, eventTime, location, items, targetGroup, targetPurok, targetSitio) {
+function addEvent(title, description, category, eventDate, eventTime, location, items, targetGroup, targetPurok, targetSitio, rationingMode) {
   title = clean(title, 120);
   if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate || '')) return Promise.reject(fail('bad-event'));
-  if (category === 'distribution' && !(items && Object.keys(items).length)) return Promise.reject(fail('no-items'));
+  var cleanItems = cleanEventItems(items);
+  if (category === 'distribution' && !Object.keys(cleanItems).length) return Promise.reject(fail('no-items'));
   var id = genId('evt'), up = {};
   var tgStr = Array.isArray(targetGroup) ? targetGroup.join(',') : String(targetGroup || 'all');
   var tpStr = cleanPurokTargets(targetPurok);
@@ -1231,7 +1436,10 @@ function addEvent(title, description, category, eventDate, eventTime, location, 
     createdAt: SERVER_TS
   };
   if (tsStr && tsStr !== 'all') ev.targetSitio = clean(tsStr, 250);
-  if (category === 'distribution') ev.items = items;
+  if (category === 'distribution') {
+    ev.items = cleanItems;
+    ev.rationingMode = (rationingMode === 'tiered') ? 'tiered' : 'fixed';
+  }
   up['events/' + id] = ev;
   auditOps(up, 'ADD_EVENT', 'event', id, title);
   return db.ref().update(up);
@@ -1288,7 +1496,11 @@ function claimRelief(eventId, residentId) {
     var ev = a[0].exists() ? a[0].val() : null, r = a[1], crit = a[2], existing = a[3];
     if (!ev || ev.category !== 'distribution') return { status: 'noevent' };
     if (!r) return { status: 'notfound' };
-    var items = Object.keys(ev.items || {}).map(function (k) { var i = ev.items[k]; return { id: k, name: i.name, unit: i.unit, qty: i.qty }; });
+    var mult = rationMultiplier(r.familySize, ev.rationingMode);
+    var items = Object.keys(ev.items || {}).map(function (k) {
+      var i = ev.items[k], base = Math.max(1, parseInt(i.qty, 10) || 1);
+      return { id: k, name: i.name, unit: i.unit, baseQty: base, multiplier: mult, qty: base * mult };
+    });
     function rejected(status, reason) {
       return db.ref().update(logScan(r, ev, 'rejected', items, reason)).catch(function () {}).then(function () { return { status: status, resident: r, event: ev }; });
     }
@@ -1301,7 +1513,9 @@ function claimRelief(eventId, residentId) {
     if (crit.requireIdVerification && !r.idVerified) return rejected('noid', 'ID not verified');
     if (ev.targetGroup && ev.targetGroup !== 'all') {
       var allowedGroups = ev.targetGroup.split(',').map(function (s) { return s.trim(); });
-      if (allowedGroups.indexOf('all') === -1 && allowedGroups.indexOf(r.vulnerabilityStatus || 'none') === -1) {
+      var rTags = residentTags(r);
+      var groupOk = allowedGroups.indexOf('all') !== -1 || rTags.some(function (t) { return allowedGroups.indexOf(t) !== -1; });
+      if (!groupOk) {
         return rejected('wronggroup', 'Target group mismatch (' + ev.targetGroup + ')');
       }
     }
@@ -1361,7 +1575,7 @@ function claimRelief(eventId, residentId) {
         auditOps(up, 'DISTRIBUTE', 'claim', eventId + '/' + r.id, r.name + ' @ ' + ev.title);
         var mv = {}; items.forEach(function (it) { movementOps(mv, it.id, it.name, 'out', it.qty, ev.title + ' / ' + r.id); });
         return db.ref().update(up).catch(console.error).then(function () { return db.ref().update(mv).catch(console.error); })
-          .then(function () { return { status: 'ok', resident: r, event: ev, items: items }; });
+          .then(function () { return { status: 'ok', resident: r, event: ev, items: items, multiplier: mult }; });
       }, function (err) {
         return db.ref('claims/' + eventId + '/' + r.id).once('value').then(function (c) {
           if (c.exists()) return { status: 'duplicate', resident: r, event: ev, claim: c.val() }; // someone else won the race: keep their stock
@@ -1478,60 +1692,10 @@ function exportAll() {
 
 // ═════════════════════════════════════════════════════════════
 //  AI INSIGHTS — statistics are computed from the database (js/report-stats.js);
-//  the AI narrative comes from Google Gemini or the Cloud Function `generateAiReport`.
+//  AI observations run server-side via /api/ai-report (Vercel GEMINI_API_KEY) or Cloud Function `generateAiReport`.
 // ═════════════════════════════════════════════════════════════
 var AI_REGION = 'asia-southeast1';
-var _cachedGeminiApiKey = '';
-
-function getStoredGeminiKey() {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      var local = localStorage.getItem('relieftrack_gemini_key');
-      if (local && local.trim()) return local.trim();
-    }
-  } catch (e) {}
-  if (typeof window !== 'undefined' && window._geminiApiKey) return String(window._geminiApiKey).trim();
-  return (_cachedGeminiApiKey || '').trim();
-}
-
-function saveGeminiKey(key) {
-  var clean = String(key || '').trim();
-  try {
-    if (typeof localStorage !== 'undefined') {
-      if (clean) localStorage.setItem('relieftrack_gemini_key', clean);
-      else localStorage.removeItem('relieftrack_gemini_key');
-    }
-  } catch (e) {}
-  _cachedGeminiApiKey = clean;
-  if (typeof window !== 'undefined') window._geminiApiKey = clean;
-  if (db && typeof db.ref === 'function') {
-    return db.ref('systemConfig/geminiApiKey').set(clean || null);
-  }
-  return Promise.resolve();
-}
-
-function initGeminiKeySync() {
-  if (db && typeof db.ref === 'function') {
-    try {
-      db.ref('systemConfig/geminiApiKey').on('value', function (snap) {
-        var val = (snap && snap.exists() && typeof snap.val() === 'string') ? snap.val().trim() : '';
-        _cachedGeminiApiKey = val;
-        if (typeof window !== 'undefined') {
-          window._geminiApiKey = val;
-          if (typeof window.onGeminiKeySync === 'function') {
-            window.onGeminiKeySync(val);
-          }
-        }
-        if (val) {
-          try {
-            if (typeof localStorage !== 'undefined') localStorage.setItem('relieftrack_gemini_key', val);
-          } catch (e) {}
-        }
-      });
-    } catch (e) {}
-  }
-}
-try { initGeminiKeySync(); } catch (e) {}
+try { if (typeof localStorage !== 'undefined') localStorage.removeItem('relieftrack_gemini_key'); } catch (e) {}
 
 function aiFunctions() {
   try {
@@ -1541,7 +1705,30 @@ function aiFunctions() {
   } catch (e) { /* not available */ }
   return null;
 }
-function isAiGatewayAvailable() { return !!(getStoredGeminiKey() || aiFunctions()); }
+function isAiGatewayAvailable() {
+  return !!(aiFunctions() || (typeof window !== 'undefined' && window.__rtAiService && window.__rtAiService.configured));
+}
+function checkAiServiceStatus() {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '')) {
+    return Promise.resolve({ configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' });
+  }
+  return fetch('/api/ai-report', { method: 'GET' }).then(function (r) {
+    if (!r.ok) {
+      var stErr = { configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' };
+      window.__rtAiService = stErr;
+      return stErr;
+    }
+    return r.json().then(function (j) {
+      var stOk = { configured: !!(j && j.configured) || !!aiFunctions(), backend: (j && j.configured) ? 'vercel' : (aiFunctions() ? 'cloud-function' : 'none') };
+      window.__rtAiService = stOk;
+      return stOk;
+    });
+  }).catch(function () {
+    var stFb = { configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' };
+    window.__rtAiService = stFb;
+    return stFb;
+  });
+}
 /** Everything the statistics need, read fresh from the database. */
 function getReportData() {
   function rd(path) { return db.ref(path).once('value').then(function (s) { return s.exists() ? s.val() : null; }); }
@@ -1553,9 +1740,42 @@ function getReportData() {
 function buildLocalReportStats() {
   return getReportData().then(function (d) { return ReliefStats.build(d, { nowMs: Date.now() }); });
 }
-/** Asks the server for statistics + AI observations. Rejects with a readable message. */
+/** Asks the authenticated server endpoint (/api/ai-report or Cloud Function) for statistics + validated AI observations. */
 function requestAiReport(reportType) {
+  function callVercelApi() {
+    if (typeof fetch !== 'function') return Promise.reject(fail('ai-offline', 'The AI service is not connected.'));
+    var tokP = (auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function')
+      ? auth.currentUser.getIdToken()
+      : Promise.resolve('');
+    return tokP.then(function (idToken) {
+      if (!idToken) throw fail('unauthenticated', 'Sign in with Firebase Auth as admin or sysadmin to generate AI reports.');
+      return fetch('/api/ai-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
+        body: JSON.stringify({ reportType: reportType })
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var code = (data && data.code) || (res.status === 401 ? 'unauthenticated' : res.status === 403 ? 'permission-denied' : 'error');
+            var err = new Error((data && data.error) || ('AI request failed (' + res.status + ').'));
+            err.code = 'ai/' + code;
+            throw err;
+          }
+          return data;
+        });
+      });
+    });
+  }
   var fns = aiFunctions();
+  var canFetchHttp = typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^https?:/.test(window.location.protocol || '');
+  if (canFetchHttp && auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+    return callVercelApi().catch(function (err) {
+      if (fns && err && /404|not found|ai-offline/i.test(err.message || err.code || '')) {
+        return fns.httpsCallable('generateAiReport')({ reportType: reportType }).then(function (r) { return r.data; });
+      }
+      throw err;
+    });
+  }
   if (!fns) return Promise.reject(fail('ai-offline', 'The AI service is not connected.'));
   return fns.httpsCallable('generateAiReport')({ reportType: reportType }).then(function (r) { return r.data; }).catch(function (e) {
     var err = new Error((e && e.message) || 'The AI request failed.'); err.code = 'ai/' + String((e && e.code) || 'error').replace('functions/', ''); throw err;

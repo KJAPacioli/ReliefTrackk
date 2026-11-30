@@ -264,6 +264,14 @@
     }).join('');
   }
 
+  function portalCategoryText(r) {
+    var tags = typeof residentTags === 'function'
+      ? residentTags(r)
+      : (String((r && (r.vulnerabilityTags || r.vulnerabilityStatus)) || 'none').split(',').map(function (x) { return x.trim(); }).filter(Boolean));
+    if (!tags.length) return 'None';
+    return tags.map(function (t) { return VSTATUS_LABELS[t] || t; }).join(', ');
+  }
+
   function render(r) {
     portal = r;
     var resolvedPurok = (typeof purokOf === 'function' ? purokOf(r) : '') || r.purok || '—';
@@ -271,7 +279,7 @@
     setText('qName', r.name || '—'); setText('qAddress', r.address || '—');
     setText('qPurok', resolvedPurok); setText('qSitio', resolvedSitio);
     setText('qContact', r.contact || '—'); setText('qFamily', (r.familySize || 1) + ' member(s)');
-    setText('qVstatus', VSTATUS_LABELS[r.vulnerabilityStatus] || 'None');
+    setText('qVstatus', portalCategoryText(r));
     renderStatus(r); renderEligibility(r); renderIdStatus(r);
     renderStepper(r); renderClaimHistory(r); renderIdUploadSection(r);
     loadDistributionEvents();
@@ -335,8 +343,11 @@
 
         var groups = (e.targetGroup || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         var isForAll = !groups.length || groups.indexOf('all') !== -1;
-        var residentVstat = portal ? (portal.vulnerabilityStatus || 'none') : 'none';
-        var groupMatches = isForAll || (groups.indexOf(residentVstat) !== -1);
+        var resTagsList = typeof residentTags === 'function'
+          ? residentTags(portal)
+          : [portal ? (portal.vulnerabilityStatus || 'none') : 'none'];
+        var residentVstat = resTagsList[0] || 'none';
+        var groupMatches = isForAll || resTagsList.some(function (t) { return groups.indexOf(t) !== -1; });
 
         var puroks = (e.targetPurok || 'all').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         var isPurokAll = !puroks.length || puroks.indexOf('all') !== -1;
@@ -373,11 +384,12 @@
             '</div>';
         }
 
+        var mult = (typeof rationMultiplier === 'function' && portal) ? rationMultiplier(portal.familySize, e.rationingMode) : 1;
         var itemsList = '<span style="font-size:.68rem;color:var(--text-pale);font-style:italic;">Iaanunsyo ang relief pack contents</span>';
         if (e.items && Object.keys(e.items).length) {
           var pills = Object.keys(e.items).map(function (k) {
-            var it = e.items[k];
-            return '<span class="portal-pack-pill">' + esc(it.name) + ' (' + (it.qty || 1) + ' ' + esc(it.unit || 'pack') + ')</span>';
+            var it = e.items[k], scaledQty = (parseInt(it.qty, 10) || 1) * mult;
+            return '<span class="portal-pack-pill">' + esc(it.name) + ' (' + scaledQty + ' ' + esc(it.unit || 'pack') + (mult > 1 ? ' · ' + mult + 'x family tier' : '') + ')</span>';
           }).join('');
           itemsList = '<div class="portal-pack-tags">' + pills + '</div>';
         }
@@ -615,7 +627,7 @@
     var resSitio = (document.getElementById('qSitio') && document.getElementById('qSitio').textContent) || (portal && portal.sitio) || '—';
     var resContact = (document.getElementById('qContact') && document.getElementById('qContact').textContent) || (portal && portal.contact) || '—';
     var resFamily = (document.getElementById('qFamily') && document.getElementById('qFamily').textContent) || (portal && ((portal.familySize || 1) + ' member(s)')) || '—';
-    var resCategory = (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || (portal && (VSTATUS_LABELS[portal.vulnerabilityStatus] || 'None')) || '—';
+    var resCategory = (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || portalCategoryText(portal) || '—';
     var passId = 'RT1-' + String(token || '').slice(0, 8).toUpperCase();
 
     var qrCanvas = document.querySelector('#qrc canvas'), qrImgEl = document.querySelector('#qrc img');
@@ -1004,7 +1016,7 @@
       setText('printSitio', (document.getElementById('qSitio') && document.getElementById('qSitio').textContent) || (portal && portal.sitio) || '—');
       setText('printContact', (document.getElementById('qContact') && document.getElementById('qContact').textContent) || (portal && portal.contact) || '—');
       setText('printFamily', (document.getElementById('qFamily') && document.getElementById('qFamily').textContent) || (portal && ((portal.familySize || 1) + ' member(s)')) || '—');
-      setText('printCategory', (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || (portal && (VSTATUS_LABELS[portal.vulnerabilityStatus] || 'None')) || '—');
+      setText('printCategory', (document.getElementById('qVstatus') && document.getElementById('qVstatus').textContent) || portalCategoryText(portal) || '—');
       setText('printQrToken', 'PASS ID: RT1-' + String(token || '').slice(0, 8).toUpperCase());
 
       window.print();

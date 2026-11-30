@@ -62,7 +62,7 @@
         "registeredAt"
       ],
       "$rid": {
-        ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (!data.exists() && newData.exists() && $rid.matches(/^res_[0-9]{10,16}_[a-z0-9]{5,12}$/))",
+        ".write": "(auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')) || (!data.exists() && newData.exists() && $rid.matches(/^res_[0-9]{10,16}_[a-z0-9]{5,12}$/)) || (data.exists() && newData.exists() && data.child('idPhotoStatus').val() === 'rejected' && newData.child('idPhotoStatus').val() === 'pending' && newData.child('eligible').val() === false && newData.child('idVerified').val() === false && newData.child('revoked').val() === false && newData.child('qrToken').val() === data.child('qrToken').val() && newData.child('lookupKey').val() === data.child('lookupKey').val() && newData.child('name').val() === data.child('name').val() && newData.child('contact').val() === data.child('contact').val() && newData.child('address').val() === data.child('address').val() && newData.child('purok').val() === data.child('purok').val() && newData.child('sitio').val() === data.child('sitio').val() && newData.child('familySize').val() === data.child('familySize').val())",
         ".validate": "newData.hasChildren(['id','name','address','contact','familySize','vulnerabilityStatus','eligible','registeredAt']) && ((data.exists() && (!newData.child('sitio').exists() || newData.child('sitio').val() === '' || newData.child('sitio').val() === data.child('sitio').val())) || (newData.hasChildren(['purok','sitio']) && ((newData.child('purok').val() === 'Purok 1' && newData.child('sitio').val() === 'Sitio Oit') || ((newData.child('purok').val() === 'Purok 2' || newData.child('purok').val() === 'Purok 3' || newData.child('purok').val() === 'Purok 4') && newData.child('sitio').val() === 'Sitio Ilong') || (newData.child('purok').val() === 'Purok 5' && (newData.child('sitio').val() === 'Sitio Kamanggaan' || newData.child('sitio').val() === 'Sitio Baliwet' || newData.child('sitio').val() === 'Sitio Bagang' || newData.child('sitio').val() === 'Sitio Kakilingan' || newData.child('sitio').val() === 'Sitio Unwas' || newData.child('sitio').val() === 'Sitio Payudpod' || newData.child('sitio').val() === 'Sitio Schoolsite')))))",
         "id": {
           ".validate": "newData.val() === $rid"
@@ -117,6 +117,44 @@
         },
         "vulnerabilityStatus": {
           ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'indigent' || newData.val() === 'pwd' || newData.val() === 'senior' || newData.val() === 'disaster')"
+        },
+        "vulnerabilityTags": {
+          ".validate": "newData.isString() && newData.val().length <= 120"
+        },
+        "members": {
+          "$i": {
+            ".validate": "newData.hasChildren(['name','dateOfBirth','sexAtBirth'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "firstName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "middleName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "lastName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "suffix": {
+              ".validate": "newData.isString() && newData.val().length <= 15"
+            },
+            "dateOfBirth": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/))"
+            },
+            "sexAtBirth": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Male' || newData.val() === 'Female')"
+            },
+            "civilStatus": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Single' || newData.val() === 'Married' || newData.val() === 'Widowed' || newData.val() === 'Separated')"
+            },
+            "relationship": {
+              ".validate": "newData.isString() && newData.val().length <= 30"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "idVerified": {
           ".validate": "newData.isBoolean() && (newData.val() === false || (auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')))"
@@ -192,8 +230,11 @@
     "portal": {
       "$token": {
         ".read": true,
-        ".write": "(auth != null && root.child('staff').child(auth.uid).child('role').exists()) || (!data.exists() && newData.exists())",
+        ".write": "(auth != null && root.child('staff').child(auth.uid).child('role').exists()) || (!data.exists() && newData.exists()) || (data.exists() && newData.exists() && data.child('idPhotoStatus').val() === 'rejected' && newData.child('idPhotoStatus').val() === 'pending' && newData.child('eligible').val() === false && newData.child('idVerified').val() === false && newData.child('revoked').val() === false && newData.child('name').val() === data.child('name').val() && newData.child('address').val() === data.child('address').val() && newData.child('contact').val() === data.child('contact').val() && newData.child('familySize').val() === data.child('familySize').val() && newData.child('purok').val() === data.child('purok').val() && newData.child('sitio').val() === data.child('sitio').val())",
         ".validate": "$token.matches(/^[0-9a-f]{32}$/) && newData.hasChildren(['name','eligible','familySize'])",
+        "residentId": {
+          ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 60"
+        },
         "name": {
           ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 120"
         },
@@ -214,6 +255,44 @@
         },
         "vulnerabilityStatus": {
           ".validate": "newData.isString() && (newData.val() === 'none' || newData.val() === 'indigent' || newData.val() === 'pwd' || newData.val() === 'senior' || newData.val() === 'disaster')"
+        },
+        "vulnerabilityTags": {
+          ".validate": "newData.isString() && newData.val().length <= 120"
+        },
+        "members": {
+          "$i": {
+            ".validate": "newData.hasChildren(['name','dateOfBirth','sexAtBirth'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
+            },
+            "firstName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "middleName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "lastName": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "suffix": {
+              ".validate": "newData.isString() && newData.val().length <= 15"
+            },
+            "dateOfBirth": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/))"
+            },
+            "sexAtBirth": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Male' || newData.val() === 'Female')"
+            },
+            "civilStatus": {
+              ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Single' || newData.val() === 'Married' || newData.val() === 'Widowed' || newData.val() === 'Separated')"
+            },
+            "relationship": {
+              ".validate": "newData.isString() && newData.val().length <= 30"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "idType": {
           ".validate": "newData.isString() && newData.val().length >= 0 && newData.val().length <= 30"
@@ -258,9 +337,12 @@
     "idSubmissions": {
       "$token": {
         ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
-        ".write": "$token.matches(/^[0-9a-f]{32}$/)",
+        ".write": "$token.matches(/^[0-9a-f]{32}$/) && (!data.exists() || root.child('portal').child($token).child('idPhotoStatus').val() === 'rejected' || (auth != null && root.child('staff').child(auth.uid).child('role').exists()))",
         ".validate": "newData.hasChildren(['photo','submittedAt'])",
         "photo": {
+          ".validate": "newData.isString() && newData.val().length <= 250000"
+        },
+        "selfiePhoto": {
           ".validate": "newData.isString() && newData.val().length <= 250000"
         },
         "idType": {
@@ -321,6 +403,9 @@
         },
         "targetSitio": {
           ".validate": "newData.isString() && newData.val().length <= 250"
+        },
+        "rationingMode": {
+          ".validate": "newData.isString() && (newData.val() === 'fixed' || newData.val() === 'tiered')"
         },
         "items": {
           "$iid": {
@@ -637,8 +722,8 @@
       }
     },
     "systemConfig": {
-      ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",
-      ".write": "auth != null && (root.child('staff').child(auth.uid).child('role').val() === 'admin' || root.child('staff').child(auth.uid).child('role').val() === 'sysadmin')"
+      ".read": false,
+      ".write": false
     },
     "smsNotifications": {
       ".read": "auth != null && root.child('staff').child(auth.uid).child('role').exists()",

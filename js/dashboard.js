@@ -370,6 +370,15 @@
       if (!v) return '';
       return /^sitio\s+/i.test(v) ? v : ('Sitio ' + v);
     }
+    function residentCategoryList(r) {
+      return typeof residentTags === 'function' ? residentTags(r) : [(r && r.vulnerabilityStatus) || 'none'];
+    }
+    function fmtResidentCategories(r) {
+      return residentCategoryList(r).map(function (t) { return VSTATUS[t] || t; }).join(', ');
+    }
+    function residentHasCategory(r, cat) {
+      return typeof residentHasTag === 'function' ? residentHasTag(r, cat) : (r && r.vulnerabilityStatus === cat);
+    }
     function residentAddrLine(r) {
       var addr = r.address ? esc(r.address) : '';
       var pur = r.purok ? esc(r.purok) : '';
@@ -411,7 +420,7 @@
           tbody.innerHTML = '<tr class="es"><td colspan="8">No pending ID photo submissions.</td></tr>';
         } else {
           tbody.innerHTML = photoQueue.map(function (r, i) {
-            var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
+            var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(fmtResidentCategories(r)) + '</span>';
             var thumb = photoThumbsHtml(r, 52, 36);
             var acts = actBtn('verify', r.id, 'Review ID', 'background:#d4eeff;color:#1a6aaa;') + ' ' +
                        actBtn('approveId', r.id, 'Approve', 'background:#d4f4e0;color:#0e7a35;') + ' ' +
@@ -433,7 +442,7 @@
           pvTbody.innerHTML = '<tr class="es"><td colspan="6">Walang pending na aplikasyon para sa beripikasyon sa kasalukuyan.</td></tr>';
         } else {
           pvTbody.innerHTML = pendingQueue.map(function (r, i) {
-            var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
+            var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(fmtResidentCategories(r)) + '</span>';
             var thumb = photoThumbsHtml(r, 56, 40);
             var acts = '<div class="pv-actions">' +
                        actBtn('verify', r.id, 'View ID', 'background:#d4eeff;color:#1a6aaa;font-weight:700;') +
@@ -460,7 +469,7 @@
       if (resFilter === 'eligible')    list = list.filter(function (r) { return r.eligible; });
       if (resFilter === 'ineligible')  list = list.filter(function (r) { return !r.eligible; });
       if (resFilter === 'noid')        list = list.filter(function (r) { return !r.idVerified; });
-      if (resFilter === 'indigent' || resFilter === 'pwd' || resFilter === 'senior') list = list.filter(function (r) { return r.vulnerabilityStatus === resFilter; });
+      if (resFilter === 'indigent' || resFilter === 'pwd' || resFilter === 'senior') list = list.filter(function (r) { return residentHasCategory(r, resFilter); });
       if (resPurok !== 'all') list = list.filter(function (r) { return resPurok === 'none' ? !purokOf(r) : purokOf(r) === resPurok; });
       if (resSitio !== 'all') list = list.filter(function (r) { var s = typeof sitioOf === 'function' ? sitioOf(r) : ''; return resSitio === 'none' ? !s : s === resSitio; });
       if (resSearch) list = list.filter(function (r) {
@@ -471,8 +480,8 @@
       if (!list.length) { tbody.innerHTML = '<tr class="es"><td colspan="10">No residents found.</td></tr>'; return; }
       var ev = activeEvent(), canClaim = ev && ev.status === 'ongoing';
       tbody.innerHTML = list.map(function (r, i) {
-        var dup = dupCounts[normName(r.name) + '|' + normName(r.address)] > 1 ? '<span class="dup-badge" title="Another record has the same name and address">⚠ possible duplicate</span>' : '';
-        var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(VSTATUS[r.vulnerabilityStatus] || 'None') + '</span>';
+        var dup = dupCounts[normName(r.name) + '|' + normName(r.address)] > 1 ? '<span class="dup-badge" title="Another record has the same name and address">[possible duplicate]</span>' : '';
+        var vst = '<span class="ba" style="background:#e8f5e0;color:var(--g3);">' + esc(fmtResidentCategories(r)) + '</span>';
         var idCell;
         if (r.idVerified) idCell = '<span class="ba bok">[✓] Verified</span><br/><span style="font-size:.62rem;color:var(--text-muted);">' + esc(r.idType || 'ID') + '</span>';
         else if (r.idPhoto && r.idPhotoStatus === 'pending') idCell = '<span class="ba bpd" style="background:#e8f4fc;color:#1a6aaa;">[Photo Submitted]</span><br/><span style="font-size:.62rem;color:var(--text-muted);">' + esc(r.idType || 'ID') + '</span>';
@@ -480,11 +489,11 @@
         else if (r.idType) idCell = '<span class="ba bpd">[Pending] ' + esc(r.idType) + '</span><br/><span style="font-size:.62rem;color:var(--text-muted);">In-Person Check</span>';
         else idCell = '<span class="ba ber">[No ID]</span>';
         var eligCell;
-        if (r.revoked) eligCell = '<span class="ba ber">🚫 Revoked</span>';
-        else if (r.eligible) eligCell = '<span class="ba bok">✅ Approved</span><br/><span style="font-size:.62rem;color:var(--text-muted);">by ' + esc(r.approvedBy || 'Admin') + '</span>';
-        else eligCell = '<span class="ba bpd">⏳ Pending</span>';
+        if (r.revoked) eligCell = '<span class="ba ber">[Revoked]</span>';
+        else if (r.eligible) eligCell = '<span class="ba bok">[Approved]</span><br/><span style="font-size:.62rem;color:var(--text-muted);">by ' + esc(r.approvedBy || 'Admin') + '</span>';
+        else eligCell = '<span class="ba bpd">[Pending]</span>';
         var claimed = allClaims[r.id];
-        var statusBadge = claimed ? '<span class="ba bok">✅ Received</span>' : (r.eligible ? '<span class="ba bpd">⏳ Pending</span>' : '<span class="ba" style="background:#eee;color:#777;">—</span>');
+        var statusBadge = claimed ? '<span class="ba bok">[Received]</span>' : (r.eligible ? '<span class="ba bpd">[Pending]</span>' : '<span class="ba" style="background:#eee;color:#777;">—</span>');
         var btns = '';
         if (isAdmin) {
           if (!r.idVerified) btns += actBtn('verify', r.id, r.idPhoto ? 'Review Photo' : 'Verify ID', 'background:#d4eeff;color:#1a6aaa;margin-bottom:3px;') + '<br/>';
@@ -494,10 +503,12 @@
         if (r.eligible && !claimed && canClaim) btns += ' ' + actBtn('mark', r.id, 'Distribute', '', 'mk');
         if (isAdmin) btns += ' ' + actBtn('del', r.id, 'Delete', '', 'dl');
         var ageVal = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
+        var memberList = typeof arrFromObj === 'function' ? arrFromObj(r.members) : (Array.isArray(r.members) ? r.members : []);
         var demoParts = [];
         if (ageVal !== null) demoParts.push('Age ' + ageVal);
         if (r.sexAtBirth) demoParts.push(r.sexAtBirth === 'Male' ? 'M' : r.sexAtBirth === 'Female' ? 'F' : r.sexAtBirth);
         if (r.civilStatus) demoParts.push(r.civilStatus);
+        if (memberList.length) demoParts.push(memberList.length + ' dep.');
         var demoLine = demoParts.length ? esc(demoParts.join(' · ')) : 'Demographics not set';
         var locRev = typeof locationReviewStatus === 'function' ? locationReviewStatus(r) : null;
         var locFlag = (locRev && locRev.needsReview)
@@ -516,7 +527,7 @@
       $('modalName').textContent = r.name || '—';
       if ($('modalAddress')) $('modalAddress').textContent = residentAddrLine(r).replace(/<[^>]+>/g, '') || '—';
       $('modalIdType').textContent = r.idType || '— (not specified)';
-      $('modalCategory').textContent = VSTATUS[r.vulnerabilityStatus] || 'None';
+      $('modalCategory').textContent = fmtResidentCategories(r);
       $('modalIdStatus').textContent = r.idVerified ? '[✓] Verified' : (r.idPhoto ? 'Photo Submitted — Pending Review' : 'Pending In-Person Verification');
 
       var photosGrid = $('modalPhotosGrid');
@@ -598,6 +609,71 @@
 
     // ── Edit demographics & split name modal ─────────────────
     var demoEditId = null;
+    function readDemoMemberRows() {
+      var wrap = $('demoMembersWrap'); if (!wrap) return [];
+      return Array.prototype.slice.call(wrap.querySelectorAll('.demo-member-row')).map(function (row) {
+        return {
+          name: (row.querySelector('.demo-m-name') ? row.querySelector('.demo-m-name').value : '').trim(),
+          dateOfBirth: (row.querySelector('.demo-m-dob') ? row.querySelector('.demo-m-dob').value : '').trim(),
+          sexAtBirth: row.querySelector('.demo-m-sex') ? row.querySelector('.demo-m-sex').value : '',
+          civilStatus: row.querySelector('.demo-m-cs') ? row.querySelector('.demo-m-cs').value : '',
+          relationship: (row.querySelector('.demo-m-rel') ? row.querySelector('.demo-m-rel').value : '').trim()
+        };
+      });
+    }
+    function renderDemoMembers(targetDeps, initialList) {
+      var sec = $('demoMembersSection'), wrap = $('demoMembersWrap');
+      if (!sec || !wrap) return;
+      var count = Math.max(0, Math.min(29, parseInt(targetDeps, 10) || 0));
+      var cur = Array.isArray(initialList) ? initialList : readDemoMemberRows();
+      if (!count) { sec.style.display = 'none'; wrap.innerHTML = ''; return; }
+      sec.style.display = 'block';
+      var html = '';
+      for (var idx = 0; idx < count; idx++) {
+        var m = cur[idx] || {};
+        html += '<div class="demo-member-row" style="border:1px solid var(--line);border-radius:8px;padding:8px;background:#fafdf7;display:grid;grid-template-columns:1fr 130px;gap:6px;">' +
+          '<div style="grid-column:span 2;font-size:.72rem;font-weight:800;color:var(--g3);">Member #' + (idx + 2) + '</div>' +
+          '<input class="dash-input demo-m-name" placeholder="Full Name" maxlength="100" value="' + esc(m.name || '') + '"/>' +
+          '<input class="dash-input demo-m-rel" placeholder="Relation (e.g. Spouse, Child)" maxlength="40" value="' + esc(m.relationship || '') + '"/>' +
+          '<input class="dash-input demo-m-dob" type="date" value="' + esc(m.dateOfBirth || '') + '"/>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">' +
+          '<select class="dash-input demo-m-sex"><option value="">Sex</option><option value="Male"' + (m.sexAtBirth === 'Male' ? ' selected' : '') + '>Male</option><option value="Female"' + (m.sexAtBirth === 'Female' ? ' selected' : '') + '>Female</option></select>' +
+          '<select class="dash-input demo-m-cs"><option value="">Status</option><option value="Single"' + (m.civilStatus === 'Single' ? ' selected' : '') + '>Single</option><option value="Married"' + (m.civilStatus === 'Married' ? ' selected' : '') + '>Married</option><option value="Widowed"' + (m.civilStatus === 'Widowed' ? ' selected' : '') + '>Widowed</option><option value="Separated"' + (m.civilStatus === 'Separated' ? ' selected' : '') + '>Separated</option></select>' +
+          '</div></div>';
+      }
+      wrap.innerHTML = html;
+    }
+    function setDemoVtags(r) {
+      var wrap = $('demoVtagsWrap'); if (!wrap) return;
+      var tags = residentCategoryList(r);
+      Array.prototype.slice.call(wrap.querySelectorAll('.demo-vtag-cb')).forEach(function (cb) {
+        cb.checked = tags.indexOf(cb.value) !== -1;
+      });
+    }
+    function getDemoVtags() {
+      var wrap = $('demoVtagsWrap'); if (!wrap) return ['none'];
+      var chosen = Array.prototype.slice.call(wrap.querySelectorAll('.demo-vtag-cb')).filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+      if (!chosen.length) return ['none'];
+      if (chosen.indexOf('none') !== -1 && chosen.length > 1) chosen = chosen.filter(function (t) { return t !== 'none'; });
+      return chosen;
+    }
+    if ($('demoVtagsWrap')) {
+      $('demoVtagsWrap').addEventListener('change', function (e) {
+        if (!e.target || !e.target.classList.contains('demo-vtag-cb')) return;
+        var boxes = Array.prototype.slice.call($('demoVtagsWrap').querySelectorAll('.demo-vtag-cb'));
+        var noneCb = boxes.filter(function (b) { return b.value === 'none'; })[0];
+        if (e.target.value === 'none' && e.target.checked) boxes.forEach(function (b) { if (b.value !== 'none') b.checked = false; });
+        else if (e.target.checked && noneCb) noneCb.checked = false;
+      });
+    }
+    if ($('demoFamilySize')) {
+      var onDemoFsizeChange = function () {
+        var sz = Math.min(30, Math.max(1, parseInt($('demoFamilySize').value, 10) || 1));
+        renderDemoMembers(sz - 1);
+      };
+      $('demoFamilySize').addEventListener('input', onDemoFsizeChange);
+      $('demoFamilySize').addEventListener('change', onDemoFsizeChange);
+    }
     if ($('demoCancel')) $('demoCancel').addEventListener('click', function () { $('demoModal').classList.remove('open'); demoEditId = null; });
     if ($('demoSave')) $('demoSave').addEventListener('click', function () {
       var id = demoEditId; if (!id) return;
@@ -605,7 +681,33 @@
       if (dob && typeof cleanDateOfBirth === 'function' && cleanDateOfBirth(dob) === null) {
         return alert('Enter a valid birth date (YYYY-MM-DD, not in the future).');
       }
-      run('Saving demographics...', function () {
+      var contact = $('demoContact') ? $('demoContact').value.trim().replace(/[\s-]/g, '') : undefined;
+      if (contact && typeof isValidPHMobile === 'function' && !isValidPHMobile(contact)) {
+        return alert('Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).');
+      }
+      var address = $('demoAddress') ? $('demoAddress').value.trim() : undefined;
+      if (address !== undefined && address && address.length < 5) {
+        return alert('Address must be at least 5 characters.');
+      }
+      var rawMembers = readDemoMemberRows(), members = [];
+      for (var i = 0; i < rawMembers.length; i++) {
+        var m = rawMembers[i];
+        var anyVal = m.name || m.dateOfBirth || m.sexAtBirth || m.civilStatus || m.relationship;
+        if (!anyVal) continue;
+        if (!m.name || !m.dateOfBirth || !m.sexAtBirth || !m.civilStatus) {
+          return alert('Complete Name, Birthdate, Sex-at-Birth, and Civil Status for Member #' + (i + 2) + ', or clear that row.');
+        }
+        if (typeof cleanDateOfBirth === 'function' && cleanDateOfBirth(m.dateOfBirth) === null) {
+          return alert('Enter a valid birthdate for Member #' + (i + 2) + '.');
+        }
+        members.push(m);
+      }
+      var tags = getDemoVtags();
+      if (tags.indexOf('senior') !== -1 && typeof hasKnownMemberAges === 'function' && hasKnownMemberAges(dob, members) && !hasSeniorEligibleAge(dob, members)) {
+        return alert('Senior Citizen category requires the household head or a listed member aged 60 or above.');
+      }
+      var fsize = $('demoFamilySize') ? Math.min(30, Math.max(1, parseInt($('demoFamilySize').value, 10) || 1)) : undefined;
+      run('Saving resident profile...', function () {
         var payload = {
           lastName: $('demoLastName').value,
           firstName: $('demoFirstName').value,
@@ -613,11 +715,21 @@
           suffix: $('demoSuffix').value,
           dateOfBirth: dob,
           sexAtBirth: $('demoSex').value,
-          civilStatus: $('demoCivilStatus').value
+          civilStatus: $('demoCivilStatus').value,
+          vulnerabilityTags: tags,
+          members: members
         };
-        return updateResidentDemographics(id, payload).then(function (res) {
+        if ($('demoContact')) payload.contact = contact;
+        if ($('demoLandmark')) payload.landmark = $('demoLandmark').value.trim();
+        if ($('demoAddress') && address) payload.address = address;
+        if (fsize !== undefined) payload.familySize = fsize;
+        var updater = typeof updateResidentProfile === 'function' ? updateResidentProfile : updateResidentDemographics;
+        return updater(id, payload).then(function (res) {
           var r = allResidents.find(function (x) { return x.id === id; });
-          if (r && res && res.fields) Object.assign(r, res.fields);
+          if (r && res && res.fields) {
+            Object.assign(r, res.fields);
+            if (!res.fields.members) delete r.members;
+          }
           renderResidents();
           if ($('sec-reports') && $('sec-reports').classList.contains('active')) renderReports();
         });
@@ -633,13 +745,14 @@
     function claimMessage(res) {
       var n = res.resident ? esc(res.resident.name) : '', ev = res.event ? esc(res.event.title) : '';
       switch (res.status) {
-        case 'ok': var its = (res.items || []).map(function (i) { return esc(i.name) + ' ×' + i.qty; }).join(', ');
-          return { type: 'ok', html: '✅ Distributed to <strong>' + n + '</strong> — ' + esc(res.resident.address) + (its ? ' | ' + its : ''), text: 'Distributed to ' + res.resident.name };
+        case 'ok': var its = (res.items || []).map(function (i) { return esc(i.name) + ' x' + i.qty; }).join(', ');
+          var tierTag = (res.multiplier && res.multiplier > 1) ? (' (Tier ' + res.multiplier + 'x)') : '';
+          return { type: 'ok', html: 'Distributed to <strong>' + n + '</strong> — ' + esc(res.resident.address) + tierTag + (its ? ' | ' + its : ''), text: 'Distributed to ' + res.resident.name + tierTag };
         case 'duplicate': return { type: 'dup', html: '⚠️ <strong>' + n + '</strong> already claimed for “' + ev + '”' + (res.claim && res.claim.at ? ' on ' + fmtDate(res.claim.at) : '') + '.', text: res.resident.name + ' already claimed for this event.' };
         case 'revoked':   return { type: 'err', html: '🚫 <strong>' + n + '</strong> has been revoked.', text: 'Resident was revoked.' };
         case 'ineligible':return { type: 'err', html: '⏳ <strong>' + n + '</strong> is not yet approved. Ask an admin to approve first.', text: 'Resident is not approved.' };
         case 'noid':      return { type: 'err', html: '🪪 <strong>' + n + '</strong>’s ID is not verified yet. Verification is required.', text: 'ID not verified.' };
-        case 'wronggroup':return { type: 'err', html: '[Target Beneficiary Mismatch] <strong>' + n + '</strong> belongs to category <em>' + esc(res.resident.vulnerabilityStatus || 'regular') + '</em>, but this event is designated specifically for <strong>' + esc(res.event.targetGroup) + '</strong>.', text: 'Beneficiary group mismatch.' };
+        case 'wronggroup':return { type: 'err', html: '[Target Beneficiary Mismatch] <strong>' + n + '</strong> belongs to category <em>' + esc(fmtResidentCategories(res.resident)) + '</em>, but this event is designated specifically for <strong>' + esc(res.event.targetGroup) + '</strong>.', text: 'Beneficiary group mismatch.' };
         case 'wrongpurok': return { type: 'err', html: '[Purok Mismatch] <strong>' + n + '</strong> is from <em>' + esc(res.resident.purok || res.resident.address) + '</em>, but this event is designated for <strong>' + esc(res.event.targetPurok) + '</strong>.', text: 'Purok mismatch.' };
         case 'wrongsitio': return { type: 'err', html: '[Sitio Mismatch] <strong>' + n + '</strong> is from Sitio <em>' + esc((typeof sitioOf === 'function' ? sitioOf(res.resident) : '') || res.resident.sitio || 'Unspecified') + '</em>, but this event is designated for <strong>' + esc(res.event.targetSitio) + '</strong>.', text: 'Sitio mismatch.' };
         case 'stock':     return { type: 'err', html: '📦 Not enough stock of <strong>' + esc(res.item ? res.item.name : 'an item') + '</strong>. Nothing was recorded.', text: 'Not enough stock. Nothing was recorded.' };
@@ -713,6 +826,14 @@
         $('demoDob').value = dr.dateOfBirth || '';
         $('demoSex').value = dr.sexAtBirth || '';
         $('demoCivilStatus').value = dr.civilStatus || '';
+        if ($('demoContact')) $('demoContact').value = dr.contact || '';
+        if ($('demoLandmark')) $('demoLandmark').value = dr.landmark || '';
+        if ($('demoAddress')) $('demoAddress').value = dr.address || '';
+        var fsz = Math.min(30, Math.max(1, parseInt(dr.familySize, 10) || 1));
+        if ($('demoFamilySize')) $('demoFamilySize').value = fsz;
+        setDemoVtags(dr);
+        var existingMembers = typeof arrFromObj === 'function' ? arrFromObj(dr.members) : (Array.isArray(dr.members) ? dr.members : []);
+        renderDemoMembers(fsz - 1, existingMembers);
         $('demoModal').classList.add('open'); return;
       }
       if (act === 'portal') {
@@ -1082,15 +1203,44 @@
 
     // ═══ EVENTS ═══
     var evtDate = $('evtDate'); if (evtDate) evtDate.valueAsDate = new Date();
+    function renderEventItemInputs(wrapId, selectedMap) {
+      var wrap = $(wrapId); if (!wrap) return;
+      var map = selectedMap || {}, rendered = {};
+      var rows = allInventory.map(function (i) {
+        rendered[i.id] = true;
+        var cur = map[i.id];
+        var q = cur !== undefined ? (typeof cur === 'object' ? (cur.qty || 0) : cur) : 0;
+        return '<span>' + esc(i.name) + ' <small style="color:var(--text-muted);">(' + esc(i.unit) + ', stock: ' + i.remainingQty + (i.expirationDate ? ' | Exp: ' + esc(i.expirationDate) + (expiryStatusOf(i).status === 'expired' ? ' — EXPIRED' : '') : '') + ')</small></span><input class="dash-input" type="number" min="0" max="1000" data-inv="' + esc(i.id) + '" data-name="' + esc(i.name) + '" data-unit="' + esc(i.unit) + '" value="' + esc(q || 0) + '"/>';
+      });
+      Object.keys(map).forEach(function (id) {
+        if (rendered[id]) return;
+        var cur = map[id];
+        if (!cur || typeof cur !== 'object' || !(cur.qty > 0)) return;
+        rows.push('<span>' + esc(cur.name || id) + ' <small style="color:var(--text-muted);">(' + esc(cur.unit || 'unit') + ', archived)</small></span><input class="dash-input" type="number" min="0" max="1000" data-inv="' + esc(id) + '" data-name="' + esc(cur.name || id) + '" data-unit="' + esc(cur.unit || 'unit') + '" value="' + esc(cur.qty) + '"/>');
+      });
+      if (!rows.length) { wrap.innerHTML = '<span style="grid-column:span 2;font-weight:600;font-style:italic;color:var(--text-muted);">Add inventory items first.</span>'; return; }
+      wrap.innerHTML = rows.join('');
+    }
+    function collectEventItems(wrapId) {
+      var wrap = $(wrapId), items = {}; if (!wrap) return items;
+      wrap.querySelectorAll('input[data-inv]').forEach(function (inp) {
+        var q = parseInt(inp.value, 10), inv = allInventory.find(function (v) { return v.id === inp.dataset.inv; });
+        var name = inv ? inv.name : (inp.dataset.name || '');
+        var unit = inv ? inv.unit : (inp.dataset.unit || 'unit');
+        if (q > 0 && name) items[inp.dataset.inv] = { name: name, unit: unit, qty: Math.min(q, 1000) };
+      });
+      return items;
+    }
     function renderEvtItemsForm() {
       var wrap = $('evtItemsList'); if (!wrap) return;
       wrap.querySelectorAll('input[data-inv]').forEach(function (i) { evtQtyDraft[i.dataset.inv] = i.value; });
-      if (!allInventory.length) { wrap.innerHTML = '<span style="grid-column:span 2;font-weight:600;font-style:italic;color:var(--text-muted);">Add inventory items first.</span>'; return; }
-      wrap.innerHTML = allInventory.map(function (i) {
-        return '<span>' + esc(i.name) + ' <small style="color:var(--text-muted);">(' + esc(i.unit) + ', stock: ' + i.remainingQty + (i.expirationDate ? ' | Exp: ' + esc(i.expirationDate) + (expiryStatusOf(i).status === 'expired' ? ' — EXPIRED' : '') : '') + ')</small></span><input class="dash-input" type="number" min="0" max="1000" data-inv="' + esc(i.id) + '" value="' + esc(evtQtyDraft[i.id] || 0) + '"/>';
-      }).join('');
+      renderEventItemInputs('evtItemsList', evtQtyDraft);
     }
-    function toggleEvtItems() { $('evtItemsWrap').style.display = $('evtCat').value === 'distribution' ? 'block' : 'none'; }
+    function toggleEvtItems() {
+      var show = $('evtCat').value === 'distribution';
+      if ($('evtItemsWrap')) $('evtItemsWrap').style.display = show ? 'block' : 'none';
+      if ($('evtRationingWrap')) $('evtRationingWrap').style.display = show ? 'block' : 'none';
+    }
     $('evtCat').addEventListener('change', toggleEvtItems); toggleEvtItems();
 
     // "All" and the individual boxes stay in step: All checks/unchecks everything; ticking every box ticks All; unticking one unticks All.
@@ -1189,21 +1339,19 @@
       var targetG = $('evtTargetGroup') ? $('evtTargetGroup').value : 'all';
       var targetP = $('evtTargetPurok') ? $('evtTargetPurok').value : 'all';
       var targetS = $('evtTargetSitio') ? $('evtTargetSitio').value : 'all';
+      var rationingMode = ($('evtRationingMode') && $('evtRationingMode').value === 'tiered') ? 'tiered' : 'fixed';
       if (!title || !date) return alert('Please fill in at least the Event Title and Date.');
       if (!targetG || !targetP || !targetS) return alert('Select at least one target beneficiary group, purok, and sitio (or tick All).');
       var items = null;
       if (cat === 'distribution') {
-        items = {};
-        $('evtItemsList').querySelectorAll('input[data-inv]').forEach(function (inp) {
-          var q = parseInt(inp.value, 10), inv = allInventory.find(function (v) { return v.id === inp.dataset.inv; });
-          if (q > 0 && inv) items[inv.id] = { name: inv.name, unit: inv.unit, qty: Math.min(q, 1000) };
-        });
+        items = collectEventItems('evtItemsList');
         if (!Object.keys(items).length) return alert('Enter a quantity (1 or more) for at least one item.');
       }
       run('Posting event...', function () {
-        return addEvent(title, $('evtDesc').value, cat, date, $('evtTime').value, $('evtLocation').value, items, targetG, targetP, targetS);
+        return addEvent(title, $('evtDesc').value, cat, date, $('evtTime').value, $('evtLocation').value, items, targetG, targetP, targetS, rationingMode);
       }, function () {
         ['evtTitle', 'evtDesc', 'evtLocation', 'evtTime'].forEach(function (id) { $(id).value = ''; });
+        if ($('evtRationingMode')) $('evtRationingMode').value = 'fixed';
         resetChecklist('evtTargetGroupsWrap', 'all', 'evtTargetGroup');
         resetChecklist('evtTargetPuroksWrap', 'all', 'evtTargetPurok');
         renderTargetSitioChecklist('evtTargetSitiosWrap', 'evtTargetSitio', 'evtTargetPurok', 'all');
@@ -1233,16 +1381,29 @@
       setChecklist('evtEditTargetGroupsWrap', 'all', 'evtEditTargetGroup', e.targetGroup);     // saved targets are shown exactly as stored
       setChecklist('evtEditTargetPuroksWrap', 'all', 'evtEditTargetPurok', e.targetPurok);
       renderTargetSitioChecklist('evtEditTargetSitiosWrap', 'evtEditTargetSitio', 'evtEditTargetPurok', e.targetSitio || 'all');
+      var isDist = e.category === 'distribution';
+      if ($('evtEditRationingWrap')) $('evtEditRationingWrap').style.display = isDist ? 'block' : 'none';
+      if ($('evtEditItemsWrap')) $('evtEditItemsWrap').style.display = isDist ? 'block' : 'none';
+      if ($('evtEditRationingMode')) $('evtEditRationingMode').value = e.rationingMode === 'tiered' ? 'tiered' : 'fixed';
+      if (isDist) renderEventItemInputs('evtEditItemsList', e.items || {});
       $('evtEditModal').classList.add('open');
     }
     $('evtEditCancel').addEventListener('click', function () { $('evtEditModal').classList.remove('open'); editingEvt = null; });
     $('evtEditSave').addEventListener('click', function () {
       var id = editingEvt; if (!id) return;
+      var curEvt = allEvents.find(function (x) { return x.id === id; });
       var f = { title: $('evtEditTitle').value, eventDate: $('evtEditDate').value, eventTime: $('evtEditTime').value, location: $('evtEditLoc').value, description: $('evtEditDesc').value,
         targetGroup: $('evtEditTargetGroup').value, targetPurok: $('evtEditTargetPurok').value,
         targetSitio: $('evtEditTargetSitio') ? $('evtEditTargetSitio').value : 'all' };
       if (!f.title.trim() || !f.eventDate) return alert('Please fill in at least the Event Title and Date.');
       if (!f.targetGroup || !f.targetPurok || !f.targetSitio) return alert('Select at least one target beneficiary group, purok, and sitio (or tick All).');
+      if (curEvt && curEvt.category === 'distribution') {
+        f.rationingMode = ($('evtEditRationingMode') && $('evtEditRationingMode').value === 'tiered') ? 'tiered' : 'fixed';
+        if ($('evtEditItemsList')) {
+          f.items = collectEventItems('evtEditItemsList');
+          if (!Object.keys(f.items).length) return alert('Enter a quantity (1 or more) for at least one item.');
+        }
+      }
       var result = null;
       run('Saving...', function () { return updateEvent(id, f).then(function (r) { result = r; }); }, function () {
         $('evtEditModal').classList.remove('open'); editingEvt = null;
@@ -1272,7 +1433,8 @@
         if (e.status === 'upcoming') b += sb('ongoing', 'Start') + sb('completed', 'Done', 'background:#e8e8e8;color:#555;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
         if (e.status === 'ongoing')  b += sb('completed', 'Complete', 'background:#d4f4e0;color:#0e7a35;') + sb('cancelled', 'Cancel', 'background:#ffe8e8;color:#cc2200;');
         b += actBtn('editEvt', e.id, 'Edit', 'background:#d4eeff;color:#1a6aaa;') + actBtn('delEvt', e.id, 'Delete', '', 'dl');
-        var items = e.items ? '<div style="font-size:.72rem;color:var(--g3);font-weight:700;margin-bottom:6px;">Per household: ' + Object.keys(e.items).map(function (k) { return esc(e.items[k].name) + ' ×' + e.items[k].qty + ' ' + esc(e.items[k].unit); }).join(', ') + '</div>' : '';
+        var rationLbl = e.rationingMode === 'tiered' ? 'Base 1x pack (Family tiers 1-3: 1x, 4-6: 2x, 7+: 3x): ' : 'Per household (1x): ';
+        var items = e.items ? '<div style="font-size:.72rem;color:var(--g3);font-weight:700;margin-bottom:6px;">' + rationLbl + Object.keys(e.items).map(function (k) { return esc(e.items[k].name) + ' ×' + e.items[k].qty + ' ' + esc(e.items[k].unit); }).join(', ') + '</div>' : '';
         var tg = fmtTargetGroups(e.targetGroup);
         var tp = fmtTargetPuroks(e.targetPurok);
         var ts = (e.targetSitio && e.targetSitio !== 'all') ? (' · Sitio: ' + e.targetSitio.split(',').join(', ')) : '';
@@ -1343,7 +1505,7 @@
     var CATLABELS = { indigent: 'Indigent/4Ps', pwd: 'PWD', senior: 'Senior Citizen', disaster: 'Disaster-Affected', none: 'None/Other' };
     function catStats() {
       return CATS.map(function (c) {
-        var g = allResidents.filter(function (r) { return r.vulnerabilityStatus === c; });
+        var g = allResidents.filter(function (r) { return residentHasCategory(r, c); });
         var el = g.filter(function (r) { return r.eligible && !r.revoked; }), sv = g.filter(function (r) { return allClaims[r.id]; });
         var target = g.filter(function (r) { return (r.eligible && !r.revoked) || allClaims[r.id]; }).length;
         return { c: c, total: g.length, eligible: el.length, served: sv.length, target: target, pct: target ? Math.round(sv.length / target * 100) : 0, unserved: el.filter(function (r) { return !allClaims[r.id]; }) };
@@ -1487,29 +1649,40 @@
       var eligMap = {};
       eligKeys.forEach(function (k) { eligMap[k] = { key: k, label: CATLABELS[k], total: 0, verified: 0, eligible: 0, claimed: 0 }; });
 
-      var specifiedDobCount = 0;
+      var specifiedDobCount = 0, peopleTotal = 0;
       list.forEach(function (r) {
         var isElig = !!(r.eligible && !r.revoked), isClaimed = !!claims[r.id], isVer = !!r.idVerified;
-        var sx = r.sexAtBirth === 'Male' ? 'Male' : (r.sexAtBirth === 'Female' ? 'Female' : 'Unspecified');
-        var br = typeof ageBracketOf === 'function' ? ageBracketOf(r.dateOfBirth) : 'Unspecified';
-        if (br !== 'Unspecified') specifiedDobCount++;
-        var ab = ageMap[br] || ageMap.Unspecified;
-        if (sx === 'Male') ab.male++; else if (sx === 'Female') ab.female++; else ab.unspec++;
-        ab.total++; if (isElig) ab.eligible++; if (isClaimed) ab.claimed++;
+        var members = typeof arrFromObj === 'function' ? arrFromObj(r.members) : (Array.isArray(r.members) ? r.members : []);
+        var people = [{ dateOfBirth: r.dateOfBirth, sexAtBirth: r.sexAtBirth }].concat(members);
+        people.forEach(function (person) {
+          peopleTotal++;
+          var sx = person && person.sexAtBirth === 'Male' ? 'Male' : (person && person.sexAtBirth === 'Female' ? 'Female' : 'Unspecified');
+          var br = typeof ageBracketOf === 'function' ? ageBracketOf(person && person.dateOfBirth) : 'Unspecified';
+          if (br !== 'Unspecified') specifiedDobCount++;
+          var ab = ageMap[br] || ageMap.Unspecified;
+          if (sx === 'Male') ab.male++; else if (sx === 'Female') ab.female++; else ab.unspec++;
+          ab.total++; if (isElig) ab.eligible++; if (isClaimed) ab.claimed++;
 
-        var sb = sexMap[sx];
-        sb.total++; if (isElig) sb.eligible++; if (isVer) sb.verified++; if (isClaimed) sb.claimed++;
+          var sb = sexMap[sx];
+          sb.total++; if (isElig) sb.eligible++; if (isVer) sb.verified++; if (isClaimed) sb.claimed++;
+        });
 
-        var ek = eligMap[r.vulnerabilityStatus] ? r.vulnerabilityStatus : 'none';
-        var eb = eligMap[ek];
-        eb.total++; if (isVer) eb.verified++; if (isElig) eb.eligible++; if (isClaimed) eb.claimed++;
+        var seenTags = {};
+        residentCategoryList(r).forEach(function (tag) {
+          var ek = eligMap[tag] ? tag : 'none';
+          if (seenTags[ek]) return;
+          seenTags[ek] = true;
+          var eb = eligMap[ek];
+          eb.total++; if (isVer) eb.verified++; if (isElig) eb.eligible++; if (isClaimed) eb.claimed++;
+        });
       });
 
       var roster = list.filter(function (r) {
-        if (!eligFilter || eligFilter === 'all') return r.vulnerabilityStatus && r.vulnerabilityStatus !== 'none';
-        return (eligMap[r.vulnerabilityStatus] ? r.vulnerabilityStatus : 'none') === eligFilter;
+        var tags = residentCategoryList(r);
+        if (!eligFilter || eligFilter === 'all') return tags.some(function (t) { return t && t !== 'none'; });
+        return residentHasCategory(r, eligFilter);
       });
-      return { total: list.length, specifiedDobCount: specifiedDobCount, ageRows: ageOrder.map(function (b) { return ageMap[b.key]; }), sexRows: ['Male', 'Female', 'Unspecified'].map(function (k) { return sexMap[k]; }), eligRows: eligKeys.map(function (k) { return eligMap[k]; }), roster: roster, claims: claims };
+      return { total: list.length, peopleTotal: peopleTotal, specifiedDobCount: specifiedDobCount, ageRows: ageOrder.map(function (b) { return ageMap[b.key]; }), sexRows: ['Male', 'Female', 'Unspecified'].map(function (k) { return sexMap[k]; }), eligRows: eligKeys.map(function (k) { return eligMap[k]; }), roster: roster, claims: claims };
     }
 
     var repDemoToken = 0;
@@ -1524,21 +1697,22 @@
       loadClaimsForRepEvent(evId, function (claimsMap) {
         if (tk !== repDemoToken) return;
         var d = computeDemographicsData(pkScope, claimsMap, catFilter, stScope);
-        if ($('repDemoTotalBadge')) $('repDemoTotalBadge').textContent = d.total + ' households';
-        if ($('repAgeSummaryBadge')) $('repAgeSummaryBadge').textContent = d.specifiedDobCount + ' / ' + d.total + ' with birthdate';
+        var popDen = d.peopleTotal || d.total;
+        if ($('repDemoTotalBadge')) $('repDemoTotalBadge').textContent = d.total + ' households (' + popDen + ' individuals)';
+        if ($('repAgeSummaryBadge')) $('repAgeSummaryBadge').textContent = d.specifiedDobCount + ' / ' + popDen + ' with birthdate';
         if ($('repSexSummaryBadge')) $('repSexSummaryBadge').textContent = d.sexRows[0].total + ' M / ' + d.sexRows[1].total + ' F';
         if ($('repDemoScopeLine')) {
           var demoEv = allEvents.find(function (e) { return e.id === evId; });
           var scopeTxt = pkScope === 'all' ? 'All Puroks (1-5)' : (pkScope === 'none' ? 'No valid purok' : pkScope);
           if (stScope && stScope !== 'all') scopeTxt += ' · ' + (stScope === 'none' ? 'No valid sitio' : fmtSitioLabel(stScope));
-          $('repDemoScopeLine').textContent = 'Event: ' + (demoEv ? demoEv.title : 'All Events') + ' | Scope: ' + scopeTxt + ' | Total: ' + d.total + ' households | Excel file: Barangay-StaFe-Demographics-Report.xlsx';
+          $('repDemoScopeLine').textContent = 'Event: ' + (demoEv ? demoEv.title : 'All Events') + ' | Scope: ' + scopeTxt + ' | Total: ' + d.total + ' households (' + popDen + ' individuals) | Excel file: Barangay-StaFe-Demographics-Report.xlsx';
         }
 
         var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
         ageTb.innerHTML = d.ageRows.map(function (x) {
-          var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+          var sh = popDen ? Math.round(x.total / popDen * 100) : 0;
           return '<tr><td><strong>' + esc(x.label) + '</strong></td><td>' + x.male + '</td><td>' + x.female + '</td><td>' + x.unspec + '</td><td><strong>' + x.total + '</strong></td><td>' + x.eligible + '</td><td>' + x.claimed + '</td><td><div class="rep-mini-bar"><div class="rep-mini-track"><div class="rep-mini-fill" style="width:' + sh + '%;"></div></div><span>' + sh + '%</span></div></td></tr>';
-        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumAge.m + '</td><td>' + sumAge.f + '</td><td>' + sumAge.u + '</td><td>' + sumAge.t + '</td><td>' + sumAge.e + '</td><td>' + sumAge.c + '</td><td>' + (d.total ? '100%' : '0%') + '</td></tr>';
+        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumAge.m + '</td><td>' + sumAge.f + '</td><td>' + sumAge.u + '</td><td>' + sumAge.t + '</td><td>' + sumAge.e + '</td><td>' + sumAge.c + '</td><td>' + (popDen ? '100%' : '0%') + '</td></tr>';
 
         var sumEl = d.eligRows.reduce(function (a, x) { a.t += x.total; a.v += x.verified; a.e += x.eligible; a.c += x.claimed; return a; }, { t: 0, v: 0, e: 0, c: 0 });
         eligTb.innerHTML = d.eligRows.map(function (x) {
@@ -1551,15 +1725,15 @@
             var age = typeof computeAge === 'function' ? computeAge(r.dateOfBirth) : null;
             var st = claimsMap[r.id] ? 'Claimed' : (r.revoked ? 'Revoked' : (r.eligible ? 'Eligible' : 'Pending'));
             var sit = typeof sitioOf === 'function' ? sitioOf(r) : (r.sitio || '');
-            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(purokOf(r) || 'Unassigned') + '</td><td>' + esc(sit || '—') + '</td><td>' + (age !== null ? age : '—') + '</td><td>' + shortSex(r.sexAtBirth) + '</td><td>' + esc(VSTATUS[r.vulnerabilityStatus] || 'General') + '</td><td>' + (r.idVerified ? 'Yes' : 'No') + '</td><td>' + esc(st) + '</td></tr>';
+            return '<tr><td>' + (idx + 1) + '</td><td><strong>' + esc(r.name) + '</strong></td><td>' + esc(purokOf(r) || 'Unassigned') + '</td><td>' + esc(sit || '—') + '</td><td>' + (age !== null ? age : '—') + '</td><td>' + shortSex(r.sexAtBirth) + '</td><td>' + esc(fmtResidentCategories(r)) + '</td><td>' + (r.idVerified ? 'Yes' : 'No') + '</td><td>' + esc(st) + '</td></tr>';
           }).join('') : '<tr class="es"><td colspan="9">No matching households for this category filter.</td></tr>';
         }
 
         var sumSex = d.sexRows.reduce(function (a, x) { a.t += x.total; a.e += x.eligible; a.v += x.verified; a.c += x.claimed; return a; }, { t: 0, e: 0, v: 0, c: 0 });
         sexTb.innerHTML = d.sexRows.map(function (x) {
-          var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+          var sh = popDen ? Math.round(x.total / popDen * 100) : 0;
           return '<tr><td><strong>' + esc(x.label) + '</strong></td><td>' + x.total + '</td><td>' + x.eligible + '</td><td>' + x.verified + '</td><td>' + x.claimed + '</td><td><div class="rep-mini-bar"><div class="rep-mini-track"><div class="rep-mini-fill" style="width:' + sh + '%;"></div></div><span>' + sh + '%</span></div></td></tr>';
-        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumSex.t + '</td><td>' + sumSex.e + '</td><td>' + sumSex.v + '</td><td>' + sumSex.c + '</td><td>' + (d.total ? '100%' : '0%') + '</td></tr>';
+        }).join('') + '<tr style="background:#eef7e6;font-weight:800;"><td>Total</td><td>' + sumSex.t + '</td><td>' + sumSex.e + '</td><td>' + sumSex.v + '</td><td>' + sumSex.c + '</td><td>' + (popDen ? '100%' : '0%') + '</td></tr>';
       });
     }
 
@@ -1586,7 +1760,8 @@
         var sp = typeof splitResidentName === 'function' ? splitResidentName(baseName) : { lastName: '', firstName: baseName.name || '', middleName: '', suffix: '' };
         var dob = r && typeof cleanDateOfBirth === 'function' ? cleanDateOfBirth(r.dateOfBirth) : '';
         var dParts = dob ? dob.split('-') : ['', '', ''];
-        var deps = Math.max(0, (Number(r ? r.familySize : c.familySize) || 1) - 1);
+        var memDeps = r && r.members ? (typeof cleanMembers === 'function' ? cleanMembers(r.members).length : (Array.isArray(r.members) ? r.members.length : 0)) : 0;
+        var deps = Math.max(memDeps, Math.max(0, (Number(r ? r.familySize : c.familySize) || 1) - 1));
         var items = Array.isArray(c.items) ? c.items : [];
         var kind = items.map(function (it) { return it.name; }).filter(Boolean).join(', ') || '—';
         var qtyUnit = items.map(function (it) { return it.qty + ' ' + (it.unit || ''); }).filter(Boolean).join(', ') || '—';
@@ -1731,10 +1906,11 @@
     function buildDemographicsPdfModel(purokScope, claimsMap, catFilter, sitioScope) {
       var d = computeDemographicsData(purokScope, claimsMap, catFilter, sitioScope);
       var scopeLbl = locationScopeLabel(purokScope, sitioScope);
+      var popDen = d.peopleTotal || d.total;
       return {
         title: 'Barangay Sta. Fe Demographic & Eligibility Report',
         subtitle: 'Scope: ' + scopeLbl,
-        lines: ['Barangay Sta. Fe, San Marcelino, Zambales', 'Total Registered Households: ' + d.total + ' | With Birthdate: ' + d.specifiedDobCount],
+        lines: ['Barangay Sta. Fe, San Marcelino, Zambales', 'Total Registered Households: ' + d.total + ' (' + popDen + ' Individuals) | With Birthdate: ' + d.specifiedDobCount],
         sections: [
           {
             heading: '1.1 Beneficiaries by Age Bracket',
@@ -1743,7 +1919,7 @@
               headers: ['Age Bracket', 'Male', 'Female', 'Unspec.', 'Total', 'Eligible', 'Claimed', 'Share'],
               widths: [0.3, 0.09, 0.1, 0.1, 0.1, 0.1, 0.1, 0.11],
               rows: d.ageRows.map(function (x) {
-                var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+                var sh = popDen ? Math.round(x.total / popDen * 100) : 0;
                 return [x.label, String(x.male), String(x.female), String(x.unspec), String(x.total), String(x.eligible), String(x.claimed), sh + '%'];
               })
             }]
@@ -1767,7 +1943,7 @@
               headers: ['Sex-at-Birth', 'Total', 'Eligible', 'Verified', 'Claimed', 'Share'],
               widths: [0.3, 0.14, 0.14, 0.14, 0.14, 0.14],
               rows: d.sexRows.map(function (x) {
-                var sh = d.total ? Math.round(x.total / d.total * 100) : 0;
+                var sh = popDen ? Math.round(x.total / popDen * 100) : 0;
                 return [x.label, String(x.total), String(x.eligible), String(x.verified), String(x.claimed), sh + '%'];
               })
             }]
@@ -1862,6 +2038,7 @@
     function buildDemographicsXlsxSheets(evTitle, pkScope, catFilter, d, stScope) {
       var scopeTxt = locationScopeLabel(pkScope, stScope);
       var todayTxt = typeof localDateStr === 'function' ? localDateStr() : '';
+      var popDen = d.peopleTotal || d.total;
       var sumAge = d.ageRows.reduce(function (a, x) { a.m += x.male; a.f += x.female; a.u += x.unspec; a.t += x.total; a.e += x.eligible; a.c += x.claimed; return a; }, { m: 0, f: 0, u: 0, t: 0, e: 0, c: 0 });
       var sumEl = d.eligRows.reduce(function (a, x) { a.t += x.total; a.v += x.verified; a.e += x.eligible; a.c += x.claimed; return a; }, { t: 0, v: 0, e: 0, c: 0 });
       var sumSex = d.sexRows.reduce(function (a, x) { a.t += x.total; a.e += x.eligible; a.v += x.verified; a.c += x.claimed; return a; }, { t: 0, e: 0, v: 0, c: 0 });
@@ -1882,10 +2059,10 @@
       ];
 
       d.ageRows.forEach(function (x) {
-        var sh = d.total ? Math.round(x.total / d.total * 100) + '%' : '0%';
+        var sh = popDen ? Math.round(x.total / popDen * 100) + '%' : '0%';
         rows.push({ height: 20, cells: [{ v: x.label, s: 7 }, { v: x.male, s: 6 }, { v: x.female, s: 6 }, { v: x.unspec, s: 6 }, { v: x.total, s: 6 }, { v: x.eligible, s: 6 }, { v: x.claimed, s: 6 }, { v: sh, s: 6 }] });
       });
-      rows.push({ height: 22, cells: [{ v: 'Total (Age Bracket)', s: 8 }, { v: sumAge.m, s: 9 }, { v: sumAge.f, s: 9 }, { v: sumAge.u, s: 9 }, { v: sumAge.t, s: 9 }, { v: sumAge.e, s: 9 }, { v: sumAge.c, s: 9 }, { v: d.total ? '100%' : '0%', s: 9 }] });
+      rows.push({ height: 22, cells: [{ v: 'Total (Age Bracket)', s: 8 }, { v: sumAge.m, s: 9 }, { v: sumAge.f, s: 9 }, { v: sumAge.u, s: 9 }, { v: sumAge.t, s: 9 }, { v: sumAge.e, s: 9 }, { v: sumAge.c, s: 9 }, { v: popDen ? '100%' : '0%', s: 9 }] });
       rows.push({ height: 12, cells: [] });
 
       var sec2Row = rows.length;
@@ -1904,10 +2081,10 @@
       rows.push({ height: 22, cells: [{ v: 'SECTION 1.3: BENEFICIARIES BY SEX-AT-BIRTH', s: 3 }] });
       rows.push({ height: 24, cells: ['Sex-at-Birth', 'Total Registered', 'Eligible', 'ID Verified', 'Claimed', 'Share %'].map(function (h) { return { v: h, s: 4 }; }) });
       d.sexRows.forEach(function (x) {
-        var sh = (d.total ? Math.round(x.total / d.total * 100) : 0) + '%';
+        var sh = (popDen ? Math.round(x.total / popDen * 100) : 0) + '%';
         rows.push({ height: 20, cells: [{ v: x.label, s: 7 }, { v: x.total, s: 6 }, { v: x.eligible, s: 6 }, { v: x.verified, s: 6 }, { v: x.claimed, s: 6 }, { v: sh, s: 6 }] });
       });
-      rows.push({ height: 22, cells: [{ v: 'Total (Sex-at-Birth)', s: 8 }, { v: sumSex.t, s: 9 }, { v: sumSex.e, s: 9 }, { v: sumSex.v, s: 9 }, { v: sumSex.c, s: 9 }, { v: d.total ? '100%' : '0%', s: 9 }] });
+      rows.push({ height: 22, cells: [{ v: 'Total (Sex-at-Birth)', s: 8 }, { v: sumSex.t, s: 9 }, { v: sumSex.e, s: 9 }, { v: sumSex.v, s: 9 }, { v: sumSex.c, s: 9 }, { v: popDen ? '100%' : '0%', s: 9 }] });
 
       var rosterSheet = buildEligibilityRosterSheet(evTitle, pkScope, catFilter, d, stScope);
       return [
@@ -1932,7 +2109,7 @@
         rows.push({ height: 20, cells: [
           { v: idx + 1, s: 6 }, { v: r.name || '', s: 7 }, { v: purokOf(r) || 'Unassigned', s: 5 }, { v: sit, s: 5 },
           { v: r.dateOfBirth || '-', s: 6 }, { v: age !== null ? age : '-', s: 6 }, { v: shortSex(r.sexAtBirth), s: 6 },
-          { v: r.civilStatus || '-', s: 6 }, { v: VSTATUS[r.vulnerabilityStatus] || 'General', s: 5 },
+          { v: r.civilStatus || '-', s: 6 }, { v: fmtResidentCategories(r), s: 5 },
           { v: r.idVerified ? 'Yes' : 'No', s: 6 }, { v: st, s: 6 }
         ] });
       });
