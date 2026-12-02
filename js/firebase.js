@@ -29,10 +29,11 @@ var firebaseConfig = {
   measurementId:     "G-GCVHFJ8BC1"
 };
 
-if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
-const db   = firebase.database();
-const auth = (typeof firebase.auth === 'function') ? firebase.auth() : null;
-const SERVER_TS = firebase.database.ServerValue.TIMESTAMP;
+const hasFirebaseSdk = (typeof firebase !== 'undefined' && firebase && Array.isArray(firebase.apps));
+if (hasFirebaseSdk && !firebase.apps.length) firebase.initializeApp(firebaseConfig);
+const db   = (hasFirebaseSdk && typeof firebase.database === 'function') ? firebase.database() : null;
+const auth = (hasFirebaseSdk && typeof firebase.auth === 'function') ? firebase.auth() : null;
+const SERVER_TS = (hasFirebaseSdk && typeof firebase.database === 'function' && firebase.database.ServerValue) ? firebase.database.ServerValue.TIMESTAMP : { '.sv': 'timestamp' };
 
 const STAFF_EMAIL_DOMAIN = 'relieftrack.local'; // usernames are mapped to username@this-domain (never emailed)
 const ACCEPT_LEGACY_QR   = true;                // old QR codes ({"id":...}) keep working until you turn this off
@@ -97,18 +98,38 @@ function staffName() { return currentStaff ? currentStaff.name : 'Staff'; }
 function isAdminRole() { return !!currentStaff && (currentStaff.role === 'admin' || currentStaff.role === 'sysadmin'); }
 function isSysadminRole() { return !!currentStaff && currentStaff.role === 'sysadmin'; }
 
+function withDbTimeout(promise, ms) {
+  if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return promise;
+  return new Promise(function (resolve, reject) {
+    var settled = false;
+    var t = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      reject(fail('network-error', 'Database request timed out. Check your connection and try again.'));
+    }, ms || 12000);
+    Promise.resolve(promise).then(function (v) {
+      if (settled) return;
+      settled = true; clearTimeout(t); resolve(v);
+    }, function (e) {
+      if (settled) return;
+      settled = true; clearTimeout(t); reject(e);
+    });
+  });
+}
+
 function loadStaffProfile(user) {
-  return db.ref('staff/' + user.uid).once('value').then(function (s) {
+  return withDbTimeout(db.ref('staff/' + user.uid).once('value').then(function (s) {
     if (!s.exists()) return null;
     var p = s.val();
     return { uid: user.uid, name: p.name, username: p.username, role: p.role };
-  });
+  }), 12000);
 }
 function findStaffInDb(username, password) {
+  if (!db) return Promise.reject(fail('network-request-failed', 'Firebase database is unavailable.'));
   var u = normUser(username);
   return sha256Hex(password).then(function (passHash) {
     // 1. Check /staff (approved staff accounts)
-    return db.ref('staff').once('value').then(function (sSnap) {
+    return withDbTimeout(db.ref('staff').once('value'), 12000).then(function (sSnap) {
       var found = null;
       if (sSnap.exists()) {
         sSnap.forEach(function (child) {
@@ -625,13 +646,13 @@ function registerResident(data, pending) {
  */
 function findPortalByPhone(name, phone) {
   if (!isValidPHMobile(phone) || !normNameLoose(name)) return Promise.resolve(null);
-  return phoneKeyFor(name, phone).then(function (k) {
+  return withDbTimeout(phoneKeyFor(name, phone).then(function (k) {
     return db.ref('lookup/' + k).once('value').then(function (s) {
       if (!s.exists()) return null;
       var token = s.val();
       return db.ref('portal/' + token).once('value').then(function (p) { return p.exists() ? { token: token, portal: p.val() } : null; });
     });
-  });
+  }), 12000);
 }
 /**
  * One-time, idempotent migration (admin/sysadmin only — the /lookup rules allow only them to overwrite):

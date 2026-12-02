@@ -449,5 +449,25 @@ function makeEnv(o) {
     assert.strictEqual(jAi.backend, 'netlify');
     assert.strictEqual(jAi.configured, true);
   });
+  await t('CSP connect-src and script-src allow Service Worker CDN origins and RTDB JSONP safely', () => {
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'service-worker.js'), 'utf8');
+    assert.ok(sw.includes("res.type === 'opaque'"), 'caches opaque cross-origin CDN scripts');
+    assert.ok(sw.includes("pathname.startsWith('/api/')"), 'bypasses /api/');
+    const toml = fs.readFileSync(path.join(__dirname, '..', 'netlify.toml'), 'utf8');
+    const fbJson = fs.readFileSync(path.join(__dirname, '..', 'firebase.json'), 'utf8');
+    const vJson = fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8');
+    [toml, fbJson, vJson].forEach((cfg) => {
+      const mConn = /connect-src\s+([^;"]+)/.exec(cfg);
+      assert.ok(mConn, 'has connect-src directive');
+      ['https://www.gstatic.com', 'https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net'].forEach((cdn) => {
+        assert.ok(mConn[1].includes(cdn), 'connect-src allows ' + cdn);
+      });
+      const mScript = /script-src\s+([^;"]+)/.exec(cfg);
+      assert.ok(mScript, 'has script-src directive');
+      ['https://*.firebasedatabase.app', 'https://*.firebaseio.com'].forEach((rtdb) => {
+        assert.ok(mScript[1].includes(rtdb), 'script-src allows ' + rtdb);
+      });
+    });
+  });
   console.log('\n' + passed + ' passed, ' + failed + ' failed'); process.exit(failed ? 1 : 0);
 })();

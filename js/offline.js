@@ -619,7 +619,9 @@
   }
 
   function installAdapter() {
-    if (typeof db === 'undefined' || !db || typeof db.ref !== 'function') return false;
+    var hasDb = false;
+    try { hasDb = !!(typeof db !== 'undefined' && db && typeof db.ref === 'function'); } catch (_) { hasDb = false; }
+    if (!hasDb) return false;
     var sampleRef = db.ref();
     var proto = Object.getPrototypeOf(sampleRef);
     var protoHasMethods = !!(proto && Object.prototype.hasOwnProperty.call(proto, 'once') && Object.prototype.hasOwnProperty.call(proto, 'set'));
@@ -661,7 +663,11 @@
     window.addEventListener('offline', function () { setStatus('OFFLINE MODE'); });
     if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.location && window.location.protocol !== 'file:') {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./service-worker.js').catch(function (e) { console.warn('PWA registration failed', e); });
+        navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' }).then(function (reg) {
+          if (reg && typeof reg.update === 'function' && navigator.onLine !== false) {
+            reg.update().catch(function () {});
+          }
+        }).catch(function (e) { console.warn('PWA registration failed', e); });
       });
     }
     window.addEventListener('relieftrack:offline-state', function () {

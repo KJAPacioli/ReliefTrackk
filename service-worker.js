@@ -1,4 +1,4 @@
-const CACHE_NAME = 'relieftrack-shell-v4';
+const CACHE_NAME = 'relieftrack-shell-v6';
 const APP_SHELL = [
   './',
   './index.html',
@@ -52,6 +52,10 @@ function cacheFallbackFor(req, requestUrl) {
   });
 }
 
+function isCacheableResponse(res) {
+  return !!(res && (res.ok || res.type === 'opaque'));
+}
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache =>
@@ -73,6 +77,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
   const requestUrl = new URL(req.url);
   const sameOrigin = requestUrl.origin === self.location.origin;
 
@@ -86,7 +91,6 @@ self.addEventListener('fetch', event => {
 
   if (!sameOrigin && !cacheableExternal) return;
 
-  // Network-first for same-origin HTML/JS/CSS so redeploys apply cleanly, with offline cache fallback
   if (sameOrigin) {
     event.respondWith(
       fetch(req).then(response => {
@@ -102,17 +106,21 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Cache-first for external CDN vendor bundles
+  // External CDN assets: cache-first when present (with URL fallback), otherwise fetch directly
   event.respondWith(
-    caches.match(req).then(cached => {
-      if (cached) return cached;
-      return fetch(req).then(response => {
-        if (response && response.ok) {
+    caches.match(req).then(cached => cached || caches.match(req.url)).then(cached => {
+      const netFetch = fetch(req).then(response => {
+        if (isCacheableResponse(response)) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
+          caches.open(CACHE_NAME).then(cache => cache.put(req.url, copy).catch(() => {}));
         }
         return response;
-      }).catch(() => new Response('', { status: 503, statusText: 'Offline resource unavailable' }));
+      });
+      if (cached) {
+        netFetch.catch(() => {});
+        return cached;
+      }
+      return netFetch.catch(() => new Response('', { status: 503, statusText: 'Offline resource unavailable' }));
     })
   );
 });
