@@ -621,6 +621,95 @@ const stock = (fb, id) => fb.getAt('inventory/' + id + '/remainingQty');
     const annBody = run("formatSmsBody('ANNOUNCEMENT', { title: 'Advisory', body: 'Dalhin ang QR Pass.' })");
     assert.ok(annBody.includes('Advisory') && annBody.includes('Dalhin ang QR Pass.'));
   });
+
+  await t('offline mode: pre-cache hierarchical reads, target/stock checks offline, same-device dedup, and multi-device conflict reporting on sync', async () => {
+    const fb = makeFirebase();
+    seed(fb);
+    const d = fb.getData();
+    d.inventory.inv_rice.remainingQty = 2;
+    d.inventory.inv_can.remainingQty = 4;
+    d.residents.res_wrong_p = { id: 'res_wrong_p', name: 'Wrong Purok', address: 'Purok 5', purok: 'Purok 5', eligible: true, qrToken: 'w'.repeat(32), familySize: 1 };
+    d.events.evt_1.targetPurok = 'Purok 1';
+    d.residents.res_A.purok = 'Purok 1'; d.residents.res_A.address = 'Purok 1';
+    d.residents.res_B.purok = 'Purok 1'; d.residents.res_B.address = 'Purok 1';
+    const lsMap = {};
+    const navObj = { onLine: true };
+    const winObj = {
+      location: { protocol: 'https:', href: 'https://relieftrack.test/dashboard.html' },
+      localStorage: { getItem: (k) => (k in lsMap ? lsMap[k] : null), setItem: (k, v) => { lsMap[k] = String(v); }, removeItem: (k) => { delete lsMap[k]; } },
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+      CustomEvent: function (t) { this.type = t; }
+    };
+    const ctx = vm.createContext({
+      firebase: fb.firebase,
+      location: winObj.location,
+      localStorage: winObj.localStorage,
+      sessionStorage: winObj.sessionStorage,
+      navigator: navObj,
+      document: { getElementById: () => null },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+      CustomEvent: winObj.CustomEvent,
+      console, crypto: globalThis.crypto, TextEncoder, Promise, Date, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, Uint8Array, JSON, Math, Object, Array, Set, String, Number, Error, parseInt, isNaN, RegExp, URL
+    });
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    vm.runInContext(fs.readFileSync(__dirname + '/../js/firebase.js', 'utf8').replace('const auth =', 'var auth ='), ctx);
+    vm.runInContext(fs.readFileSync(__dirname + '/../js/offline.js', 'utf8'), ctx);
+    const run = (code) => vm.runInContext(code, ctx);
+    run("currentStaff = { uid: 'uid_staff1', name: 'Staff One', username: 'staff1', role: 'staff' }; auth = { currentUser: { uid: 'uid_staff1' } };");
+
+    // 1. Pre-cache online
+    const sum = await run("ReliefTrackOffline.prepareFieldCache('evt_1')");
+    assert.strictEqual(sum.ready, true);
+    assert.strictEqual(sum.claimsCached, true);
+
+    // 2. Go offline: verify target validation, hierarchical child lookups, local stock check, and same-device dedup
+    navObj.onLine = false;
+    run("ReliefTrackOffline.firebaseConnected = false;");
+    const badPurok = await run("claimRelief('evt_1', 'res_wrong_p')");
+    assert.strictEqual(badPurok.status, 'wrongpurok');
+
+    const okOffA = await run("claimRelief('evt_1', 'res_A')");
+    assert.strictEqual(okOffA.status, 'pending-offline');
+    assert.ok(okOffA.txId && okOffA.deviceId);
+
+    const dupOffA = await run("claimRelief('evt_1', 'res_A')");
+    assert.strictEqual(dupOffA.status, 'pending-offline');
+    assert.strictEqual(dupOffA.alreadyQueued, true);
+
+    const okOffB = await run("claimRelief('evt_1', 'res_B')");
+    assert.strictEqual(okOffB.status, 'pending-offline');
+
+    // inv_rice had remainingQty = 2; res_A + res_B queued 2 -> res_C must hit offline stock guard
+    d.residents.res_C.purok = 'Purok 1';
+    run("ReliefTrackOffline.saveLocal('uid_staff1|/residents/res_C', " + JSON.stringify(d.residents.res_C) + ")");
+    const noStockOffC = await run("claimRelief('evt_1', 'res_C')");
+    assert.strictEqual(noStockOffC.status, 'stock');
+    assert.strictEqual(noStockOffC.offline, true);
+
+    // 3. Another team claims res_A online before this device reconnects!
+    d.claims = { evt_1: { res_A: { residentId: 'res_A', eventId: 'evt_1', name: 'Ana', by: 'Other Phone', uid: 'uid_other', at: 1 } } };
+    navObj.onLine = true;
+    run("ReliefTrackOffline.firebaseConnected = true;");
+    const syncedAll = await run("ReliefTrackOffline.sync()");
+    assert.strictEqual(syncedAll, false, 'sync flags unresolved conflict');
+
+    const leftQ = await run("ReliefTrackOffline.getPending()");
+    assert.strictEqual(leftQ.length, 0);
+    const conflicts = await run("ReliefTrackOffline.getConflicts()");
+    assert.strictEqual(conflicts.length, 1);
+    assert.strictEqual(conflicts[0].conflictType, 'duplicate_multi_device');
+    assert.strictEqual(conflicts[0].residentId, 'res_A');
+    assert.ok(fb.getAt('claims/evt_1/res_B'), 'res_B still synced cleanly despite res_A conflict');
+    assert.strictEqual(fb.getAt('inventory/inv_rice/remainingQty'), 1);
+
+    await run("ReliefTrackOffline.dismissConflict('" + conflicts[0].id + "')");
+    const leftConf = await run("ReliefTrackOffline.getConflicts()");
+    assert.strictEqual(leftConf.length, 0);
+  });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

@@ -164,6 +164,30 @@ function findStaffInDb(username, password) {
     });
   });
 }
+function cacheStaffOfflineSession(p) {
+  if (!p || !p.username || !p.role) return;
+  try { sessionStorage.setItem('relieftrack_staff_session', JSON.stringify(p)); } catch (e) {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('relieftrack_staff_offline_session', JSON.stringify({
+        uid: p.uid, name: p.name, username: p.username, role: p.role, cachedAt: Date.now()
+      }));
+    }
+  } catch (e) {}
+}
+function readStaffOfflineSession() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    var raw = JSON.parse(localStorage.getItem('relieftrack_staff_offline_session') || 'null');
+    if (raw && raw.uid && raw.username && raw.role) return raw;
+  } catch (e) {}
+  return null;
+}
+function clearStaffOfflineSession() {
+  try { sessionStorage.removeItem('relieftrack_staff_session'); } catch (e) {}
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem('relieftrack_staff_offline_session'); } catch (e) {}
+}
+
 /** Resolves with the staff profile of the signed-in user, or null (signed out / not approved). */
 function requireStaff() {
   return new Promise(function (resolve) {
@@ -175,14 +199,39 @@ function requireStaff() {
       resolve(saved);
       return;
     }
-    if (!auth) { resolve(null); return; }
+    var isNavOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!auth) {
+      var offOnly = isNavOffline ? readStaffOfflineSession() : null;
+      if (offOnly) { currentStaff = offOnly; resolve(offOnly); return; }
+      resolve(null);
+      return;
+    }
     var un = auth.onAuthStateChanged(function (user) {
       un();
-      if (!user) { resolve(null); return; }
+      if (!user) {
+        if (isNavOffline) {
+          var offSaved = readStaffOfflineSession();
+          if (offSaved) { currentStaff = offSaved; resolve(offSaved); return; }
+        } else {
+          clearStaffOfflineSession();
+        }
+        resolve(null);
+        return;
+      }
       loadStaffProfile(user).then(function (p) {
-        if (!p) { auth.signOut().then(function () { resolve(null); }); return; }
-        currentStaff = p; resolve(p);
-      }).catch(function (e) { console.error(e); resolve(null); });
+        if (!p) { auth.signOut().then(function () { clearStaffOfflineSession(); resolve(null); }); return; }
+        currentStaff = p;
+        cacheStaffOfflineSession(p);
+        resolve(p);
+      }).catch(function (e) {
+        console.error(e);
+        var offlineFallback = (typeof window !== 'undefined' && window.ReliefTrackOffline && window.ReliefTrackOffline.isOffline()) || isNavOffline;
+        if (offlineFallback) {
+          var cached = readStaffOfflineSession();
+          if (cached && cached.uid === user.uid) { currentStaff = cached; resolve(cached); return; }
+        }
+        resolve(null);
+      });
     });
   });
 }
@@ -192,7 +241,7 @@ function staffLogin(username, password) {
     return findStaffInDb(u, password).then(function (adm) {
       if (adm) {
         currentStaff = adm;
-        try { sessionStorage.setItem('relieftrack_staff_session', JSON.stringify(adm)); } catch (e) {}
+        cacheStaffOfflineSession(adm);
         return adm;
       }
       throw fail('invalid-credential', 'Invalid username or password.');
@@ -203,14 +252,15 @@ function staffLogin(username, password) {
     return tryDbStaff();
   }
 
-  return auth.setPersistence(firebase.auth.Auth.Persistence.SESSION)
+  var persistMode = (firebase.auth && firebase.auth.Auth && firebase.auth.Auth.Persistence && (firebase.auth.Auth.Persistence.LOCAL || firebase.auth.Auth.Persistence.SESSION)) || 'local';
+  return auth.setPersistence(persistMode)
     .catch(function () {})
     .then(function () { return auth.signInWithEmailAndPassword(staffEmail(u), password); })
     .then(function (cred) {
       return loadStaffProfile(cred.user).then(function (p) {
         if (p) {
           currentStaff = p;
-          try { sessionStorage.setItem('relieftrack_staff_session', JSON.stringify(p)); } catch (e) {}
+          cacheStaffOfflineSession(p);
           return p;
         }
         return db.ref('staffRequests/' + cred.user.uid).once('value').then(function (req) {
@@ -228,7 +278,7 @@ function staffLogin(username, password) {
     });
 }
 function staffLogout() {
-  try { sessionStorage.removeItem('relieftrack_staff_session'); } catch (e) {}
+  clearStaffOfflineSession();
   currentStaff = null;
   return auth ? auth.signOut() : Promise.resolve();
 }
@@ -522,6 +572,12 @@ function registerResident(data, pending) {
     return db.ref('lookup/' + lk).once('value').then(function (ex) {
       if (ex.exists() && ex.val() !== token) throw fail('already-registered', 'This name and mobile number are already registered.');
       return lk;
+    }).catch(function (err) {
+      // A brand-new lookup key may not exist in the local cache yet. Queue the
+      // registration; synchronization performs the authoritative lookup conflict check.
+      if (typeof window !== 'undefined' && window.ReliefTrackOffline && window.ReliefTrackOffline.isOffline() &&
+          /No cached data is available/.test(String(err && err.message))) return lk;
+      throw err;
     });
   }).then(function (lk) {
     var resName = clean(data.name, 120);
@@ -930,6 +986,11 @@ function getResidents() { return db.ref('residents').once('value').then(snapToLi
 function onResidentsChange(cb, errCb) { return listen(db.ref('residents'), snapToList, cb, errCb); }
 function getResidentById(id) { return db.ref('residents/' + id).once('value').then(function (s) { return s.exists() ? s.val() : null; }); }
 function getResidentByToken(token) {
+  if (typeof navigator !== 'undefined' && typeof window !== 'undefined' && window.ReliefTrackOffline && window.ReliefTrackOffline.isOffline()) {
+    return getResidents().then(function (list) {
+      return list.find(function (r) { return r && r.qrToken === token; }) || null;
+    });
+  }
   return db.ref('residents').orderByChild('qrToken').equalTo(token).limitToFirst(1).once('value').then(function (s) {
     var r = null; s.forEach(function (c) { r = c.val(); }); return r;
   });
@@ -1050,15 +1111,17 @@ function isSmsGatewayConfigured() {
   return !!(typeof window !== 'undefined' && window.__rtSmsService && window.__rtSmsService.configured);
 }
 function checkSmsServiceStatus() {
-  var fallback = { configured: false, provider: 'none', hasDeviceId: false, simSlot: null, hourlyLimit: 120, dailyCap: 500 };
+  var fallback = { available: false, configured: false, provider: 'none', hasDeviceId: false, simSlot: null, hourlyLimit: 120, dailyCap: 500 };
   if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '')) {
     return Promise.resolve(fallback);
   }
-  return fetch('/api/send-sms', { method: 'GET' }).then(function (r) {
+  return fetch('/api/send-sms', { method: 'GET', cache: 'no-store' }).then(function (r) {
     if (!r.ok) { window.__rtSmsService = fallback; return fallback; }
     return r.json().then(function (j) {
+      if (!j || typeof j.configured !== 'boolean') { window.__rtSmsService = fallback; return fallback; }
       var st = {
-        configured: !!(j && j.configured),
+        available: true,
+        configured: j.configured,
         provider: (j && j.provider) || 'opensms',
         hasDeviceId: !!(j && j.hasDeviceId),
         simSlot: (j && j.simSlot !== undefined) ? j.simSlot : null,
@@ -1756,11 +1819,58 @@ function logScan(r, ev, result, items, reason) {
  *   4. log + audit
  * A second scan can never deduct twice (ledger) and can never claim twice (rules).
  */
-function claimRelief(eventId, residentId) {
+function checkClaimEligibility(ev, r, crit) {
+  if (ev.status !== 'ongoing') return { status: 'eventclosed', reason: 'event not ongoing' };
+  if (r.revoked) return { status: 'revoked', reason: 'revoked' };
+  if (!r.eligible) return { status: 'ineligible', reason: 'not approved' };
+  if (crit && crit.requireIdVerification && !r.idVerified) return { status: 'noid', reason: 'ID not verified' };
+  if (ev.targetGroup && ev.targetGroup !== 'all') {
+    var allowedGroups = ev.targetGroup.split(',').map(function (s) { return s.trim(); });
+    var rTags = residentTags(r);
+    var groupOk = allowedGroups.indexOf('all') !== -1 || rTags.some(function (t) { return allowedGroups.indexOf(t) !== -1; });
+    if (!groupOk) return { status: 'wronggroup', reason: 'Target group mismatch (' + ev.targetGroup + ')' };
+  }
+  var resPurok = r.purok || '';
+  if (ev.targetPurok && ev.targetPurok !== 'all') {
+    var allowedPuroks = ev.targetPurok.split(',').map(function (s) { return s.trim(); });
+    var resAddr = r.address || '';
+    var purokMatch = allowedPuroks.some(function (p) {
+      return p === 'all' || (resPurok && resPurok === p) || (!resPurok && resAddr && resAddr.indexOf(p) !== -1);
+    });
+    if (!purokMatch) return { status: 'wrongpurok', reason: 'Target purok mismatch (' + ev.targetPurok + ')' };
+  }
+  if (ev.targetSitio && ev.targetSitio !== 'all') {
+    var allowedSitios = ev.targetSitio.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var resSitio = sitioOf(r);
+    var sitioMatch = allowedSitios.some(function (st) {
+      return st === 'all' || (resSitio && (resSitio.toLowerCase() === st.toLowerCase() || (resPurok && canonicalSitio(resPurok, st) === resSitio)));
+    });
+    if (!sitioMatch) return { status: 'wrongsitio', reason: 'Target sitio mismatch (' + ev.targetSitio + ')' };
+  }
+  return null;
+}
+
+/**
+ * THE claim. Order matters and every step is idempotent:
+ *   1. validate (event ongoing, resident eligible / not revoked / ID rule, no existing claim)
+ *   2. reserve stock item by item (atomic transaction per item, ledger-protected)
+ *   3. write /claims/{event}/{resident}  — a write-once record enforced by the Security Rules
+ *   4. log + audit
+ * A second scan can never deduct twice (ledger) and can never claim twice (rules).
+ */
+function claimRelief(eventId, residentId, opts) {
+  opts = opts || {};
   var st = currentStaff; if (!st) return Promise.reject(fail('not-staff'));
+  var offApi = (typeof window !== 'undefined' && window.ReliefTrackOffline) ? window.ReliefTrackOffline : null;
+  var offlineNow = !!(offApi && offApi.isOffline() && !opts._fromOfflineSync);
+  var defaultCrit = { includeIndigent: true, includePWD: true, includeSenior: true, includeDisaster: true, requireIdVerification: false, minFamilySize: 0, notes: '' };
+  var critP = getEligibilityCriteria().catch(function () { return offlineNow ? defaultCrit : Promise.reject(fail('network-error')); });
+  var claimP = db.ref('claims/' + eventId + '/' + residentId).once('value').catch(function (err) {
+    if (offlineNow) return { exists: function () { return false; }, val: function () { return null; } };
+    throw err;
+  });
   return Promise.all([
-    db.ref('events/' + eventId).once('value'), getResidentById(residentId), getEligibilityCriteria(),
-    db.ref('claims/' + eventId + '/' + residentId).once('value')
+    db.ref('events/' + eventId).once('value'), getResidentById(residentId), critP, claimP
   ]).then(function (a) {
     var ev = a[0].exists() ? a[0].val() : null, r = a[1], crit = a[2], existing = a[3];
     if (!ev || ev.category !== 'distribution') return { status: 'noevent' };
@@ -1770,44 +1880,61 @@ function claimRelief(eventId, residentId) {
       var i = ev.items[k], base = Math.max(1, parseInt(i.qty, 10) || 1);
       return { id: k, name: i.name, unit: i.unit, baseQty: base, multiplier: mult, qty: base * mult };
     });
+    var syncNote = opts._fromOfflineSync && opts._deviceId ? (' [offline sync ' + opts._deviceId + ']') : '';
+
+    // Offline distribution: validate cached rules/targets + local stock + local duplicate guard before queuing.
+    if (offlineNow && offApi) {
+      if (existing.exists()) return { status: 'duplicate', resident: r, event: ev, claim: existing.val() };
+      var offInval = checkClaimEligibility(ev, r, crit);
+      if (offInval) return { status: offInval.status, resident: r, event: ev };
+      return Promise.all([
+        offApi.getPending(),
+        typeof offApi.getQueuedClaimQtyByItem === 'function' ? offApi.getQueuedClaimQtyByItem(eventId) : Promise.resolve({}),
+        db.ref('inventory').once('value').then(function (s) { return s.exists() ? s.val() : {}; }).catch(function () { return null; })
+      ]).then(function (oRes) {
+        var q = oRes[0] || [], queuedQty = oRes[1] || {}, invMap = oRes[2];
+        var dupLocal = q.find(function (x) { return x.kind === 'claim' && x.eventId === eventId && x.residentId === residentId && x.uid === st.uid; });
+        if (dupLocal) {
+          return { status: 'pending-offline', resident: r, event: ev, items: dupLocal.items || items, multiplier: mult, alreadyQueued: true, txId: dupLocal.txId, deviceId: dupLocal.deviceId };
+        }
+        if (invMap) {
+          for (var j = 0; j < items.length; j++) {
+            var it = items[j], invRec = invMap[it.id];
+            if (invRec && typeof invRec.remainingQty === 'number') {
+              var remLocal = invRec.remainingQty - (queuedQty[it.id] || 0);
+              if (remLocal < it.qty) {
+                return { status: 'stock', resident: r, event: ev, item: it, why: 'insufficient-offline', offline: true };
+              }
+            }
+          }
+        }
+        return offApi.queueLocal({
+          kind: 'claim',
+          eventId: eventId,
+          eventTitle: clean(ev.title, 120),
+          residentId: residentId,
+          residentName: clean(r.name, 120),
+          residentAddress: clean(r.address, 180),
+          items: items,
+          multiplier: mult
+        }).then(function (queued) {
+          return { status: 'pending-offline', resident: r, event: ev, items: items, multiplier: mult, txId: queued && queued.txId, deviceId: queued && queued.deviceId };
+        });
+      });
+    }
+
     function rejected(status, reason) {
-      return db.ref().update(logScan(r, ev, 'rejected', items, reason)).catch(function () {}).then(function () { return { status: status, resident: r, event: ev }; });
+      return db.ref().update(logScan(r, ev, 'rejected', items, (reason || '') + syncNote)).catch(function () {}).then(function () { return { status: status, resident: r, event: ev }; });
     }
-    if (ev.status !== 'ongoing') return { status: 'eventclosed', resident: r, event: ev };
+    var inval = checkClaimEligibility(ev, r, crit);
+    if (inval) {
+      if (inval.status === 'eventclosed') return { status: 'eventclosed', resident: r, event: ev };
+      return rejected(inval.status, inval.reason);
+    }
     if (existing.exists()) {
-      return db.ref().update(logScan(r, ev, 'duplicate', items)).catch(function () {}).then(function () { return { status: 'duplicate', resident: r, event: ev, claim: existing.val() }; });
-    }
-    if (r.revoked) return rejected('revoked', 'revoked');
-    if (!r.eligible) return rejected('ineligible', 'not approved');
-    if (crit.requireIdVerification && !r.idVerified) return rejected('noid', 'ID not verified');
-    if (ev.targetGroup && ev.targetGroup !== 'all') {
-      var allowedGroups = ev.targetGroup.split(',').map(function (s) { return s.trim(); });
-      var rTags = residentTags(r);
-      var groupOk = allowedGroups.indexOf('all') !== -1 || rTags.some(function (t) { return allowedGroups.indexOf(t) !== -1; });
-      if (!groupOk) {
-        return rejected('wronggroup', 'Target group mismatch (' + ev.targetGroup + ')');
-      }
-    }
-    if (ev.targetPurok && ev.targetPurok !== 'all') {
-      var allowedPuroks = ev.targetPurok.split(',').map(function (s) { return s.trim(); });
-      var resPurok = r.purok || '';
-      var resAddr = r.address || '';
-      var purokMatch = allowedPuroks.some(function (p) {
-        return p === 'all' || (resPurok && resPurok === p) || (!resPurok && resAddr && resAddr.indexOf(p) !== -1);
+      return db.ref().update(logScan(r, ev, 'duplicate', items, syncNote ? 'multi-device offline conflict' + syncNote : '')).catch(function () {}).then(function () {
+        return { status: 'duplicate', resident: r, event: ev, claim: existing.val(), conflict: !!opts._fromOfflineSync };
       });
-      if (!purokMatch) {
-        return rejected('wrongpurok', 'Target purok mismatch (' + ev.targetPurok + ')');
-      }
-    }
-    if (ev.targetSitio && ev.targetSitio !== 'all') {
-      var allowedSitios = ev.targetSitio.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-      var resSitio = sitioOf(r);
-      var sitioMatch = allowedSitios.some(function (st) {
-        return st === 'all' || (resSitio && (resSitio.toLowerCase() === st.toLowerCase() || (resPurok && canonicalSitio(resPurok, st) === resSitio)));
-      });
-      if (!sitioMatch) {
-        return rejected('wrongsitio', 'Target sitio mismatch (' + ev.targetSitio + ')');
-      }
     }
 
     var claimKey = eventId + '__' + r.id, done = [];
@@ -1829,7 +1956,7 @@ function claimRelief(eventId, residentId) {
       return db.ref('claims/' + eventId + '/' + r.id).set({
         residentId: r.id, eventId: eventId, name: clean(r.name, 120), items: items, by: st.name, uid: st.uid, at: SERVER_TS
       }).then(function () {
-        var up = logScan(r, ev, 'success', items);
+        var up = logScan(r, ev, 'success', items, syncNote ? 'synced offline distribution' + syncNote : '');
         if (r.qrToken) {
           up['portal/' + r.qrToken + '/lastClaimTitle'] = clean(ev.title, 150);
           up['portal/' + r.qrToken + '/lastClaimAt'] = SERVER_TS;
@@ -1841,13 +1968,13 @@ function claimRelief(eventId, residentId) {
             claimedAt: SERVER_TS
           };
         }
-        auditOps(up, 'DISTRIBUTE', 'claim', eventId + '/' + r.id, r.name + ' @ ' + ev.title);
+        auditOps(up, 'DISTRIBUTE', 'claim', eventId + '/' + r.id, r.name + ' @ ' + ev.title + syncNote);
         var mv = {}; items.forEach(function (it) { movementOps(mv, it.id, it.name, 'out', it.qty, ev.title + ' / ' + r.id); });
         return db.ref().update(up).catch(console.error).then(function () { return db.ref().update(mv).catch(console.error); })
           .then(function () { return { status: 'ok', resident: r, event: ev, items: items, multiplier: mult }; });
       }, function (err) {
         return db.ref('claims/' + eventId + '/' + r.id).once('value').then(function (c) {
-          if (c.exists()) return { status: 'duplicate', resident: r, event: ev, claim: c.val() }; // someone else won the race: keep their stock
+          if (c.exists()) return { status: 'duplicate', resident: r, event: ev, claim: c.val(), conflict: !!opts._fromOfflineSync }; // someone else won the race: keep their stock
           if (err && /permission/i.test(err.code + ' ' + err.message)) return rollback().then(function () { return { status: 'denied', resident: r, event: ev }; });
           return { status: 'error', resident: r, event: ev, pending: true }; // unknown: stock stays reserved, re-scan is safe
         }, function () { return { status: 'error', resident: r, event: ev, pending: true }; });
@@ -1975,27 +2102,23 @@ function aiFunctions() {
   return null;
 }
 function isAiGatewayAvailable() {
-  return !!(aiFunctions() || (typeof window !== 'undefined' && window.__rtAiService && window.__rtAiService.configured));
+  var status = typeof window !== 'undefined' && window.__rtAiService;
+  return (status && status.available) ? !!status.configured : !!(aiFunctions() || (status && status.configured));
 }
 function checkAiServiceStatus() {
+  var fallback = { available: false, configured: false, backend: aiFunctions() ? 'cloud-function' : 'none' };
   if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || !/^https?:/.test(window.location.protocol || '')) {
-    return Promise.resolve({ configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' });
+    return Promise.resolve(fallback);
   }
-  return fetch('/api/ai-report', { method: 'GET' }).then(function (r) {
-    if (!r.ok) {
-      var stErr = { configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' };
-      window.__rtAiService = stErr;
-      return stErr;
-    }
+  return fetch('/api/ai-report', { method: 'GET', cache: 'no-store' }).then(function (r) {
+    if (!r.ok) return fallback;
     return r.json().then(function (j) {
-      var stOk = { configured: !!(j && j.configured) || !!aiFunctions(), backend: (j && j.configured) ? 'vercel' : (aiFunctions() ? 'cloud-function' : 'none') };
-      window.__rtAiService = stOk;
-      return stOk;
+      if (!j || typeof j.configured !== 'boolean') return fallback;
+      return { available: true, configured: j.configured || !!aiFunctions(), backend: j.backend || 'server' };
     });
-  }).catch(function () {
-    var stFb = { configured: !!aiFunctions(), backend: aiFunctions() ? 'cloud-function' : 'none' };
-    window.__rtAiService = stFb;
-    return stFb;
+  }).catch(function () { return fallback; }).then(function (status) {
+    window.__rtAiService = status;
+    return status;
   });
 }
 /** Everything the statistics need, read fresh from the database. */
@@ -2011,7 +2134,7 @@ function buildLocalReportStats() {
 }
 /** Asks the authenticated server endpoint (/api/ai-report or Cloud Function) for statistics + validated AI observations. */
 function requestAiReport(reportType) {
-  function callVercelApi() {
+  function callSiteApi() {
     if (typeof fetch !== 'function') return Promise.reject(fail('ai-offline', 'The AI service is not connected.'));
     var tokP = (auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function')
       ? auth.currentUser.getIdToken()
@@ -2038,7 +2161,7 @@ function requestAiReport(reportType) {
   var fns = aiFunctions();
   var canFetchHttp = typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^https?:/.test(window.location.protocol || '');
   if (canFetchHttp && auth && auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
-    return callVercelApi().catch(function (err) {
+    return callSiteApi().catch(function (err) {
       if (fns && err && /404|not found|ai-offline/i.test(err.message || err.code || '')) {
         return fns.httpsCallable('generateAiReport')({ reportType: reportType }).then(function (r) { return r.data; });
       }

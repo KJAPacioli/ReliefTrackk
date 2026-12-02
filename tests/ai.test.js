@@ -410,5 +410,44 @@ function makeEnv(o) {
     assert.strictEqual(errGet.code, 502);
     assert.ok(!JSON.stringify(errGet.body).includes('opensms_secret_route_777'));
   });
+  await t('api/_netlify bridge adapts Web Request/Response + Netlify.env for send-sms and ai-report', async () => {
+    const { createNetlifyAdapter } = require('../api/_netlify');
+    const { createSmsHandler } = require('../api/send-sms');
+    const { createAiReportHandler } = require('../api/ai-report');
+    const seed = SEED();
+    const smsCalls = [];
+    const smsFn = createNetlifyAdapter(createSmsHandler({
+      getApiKey: () => 'opensms_netlify_test_1',
+      verifyToken: async (tok) => (tok === 'tok_admin' ? 'uid_admin' : null),
+      getStaff: async (uid) => seed.staff[uid] || null,
+      fetch: async (url, init) => {
+        smsCalls.push({ url, init });
+        return { ok: true, status: 202, json: async () => ({ id: 'nl_msg_1', status: 'pending' }) };
+      }
+    }));
+    const aiFn = createNetlifyAdapter(createAiReportHandler({ getApiKey: () => 'gem_netlify_test_1' }));
+
+    const rHealth = await smsFn(new Request('https://relieftrack-stafe.netlify.app/api/send-sms', { method: 'GET' }));
+    assert.strictEqual(rHealth.status, 200);
+    const jHealth = await rHealth.json();
+    assert.strictEqual(jHealth.configured, true);
+    assert.strictEqual(jHealth.provider, 'opensms');
+
+    const rPost = await smsFn(new Request('https://relieftrack-stafe.netlify.app/api/send-sms', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok_admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: '09171234567', message: 'Netlify SMS test' })
+    }));
+    assert.strictEqual(rPost.status, 200);
+    const jPost = await rPost.json();
+    assert.strictEqual(jPost.sent, true);
+    assert.strictEqual(jPost.providerMessageId, 'nl_msg_1');
+
+    const rAi = await aiFn(new Request('https://relieftrack-stafe.netlify.app/api/ai-report', { method: 'GET' }));
+    assert.strictEqual(rAi.status, 200);
+    const jAi = await rAi.json();
+    assert.strictEqual(jAi.backend, 'netlify');
+    assert.strictEqual(jAi.configured, true);
+  });
   console.log('\n' + passed + ' passed, ' + failed + ' failed'); process.exit(failed ? 1 : 0);
 })();

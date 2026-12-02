@@ -1,0 +1,17 @@
+{
+  "name": "ReliefTrack",
+  "short_name": "ReliefTrack",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1a3a0d",
+  "icons": [
+    {
+      "src": "barangay-logo.jpeg",
+      "sizes": "any",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

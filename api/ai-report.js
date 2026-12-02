@@ -26,7 +26,8 @@ function createAiReportHandler(deps) {
 
   return async function handler(req, res) {
     if (req.method === 'GET') {
-      return res.status(200).json({ ok: true, configured: !!String(getKey() || '').trim(), backend: 'vercel', provider: 'gemini' });
+      var isNetlify = !!(process.env.NETLIFY || typeof Netlify !== 'undefined');
+      return res.status(200).json({ ok: true, configured: !!String(getKey() || '').trim(), backend: isNetlify ? 'netlify' : 'vercel', provider: 'gemini' });
     }
     if (req.method !== 'POST') {
       return res.status(405).json({ ok: false, code: 'method-not-allowed', error: 'Method not allowed.' });

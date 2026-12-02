@@ -119,6 +119,7 @@
       if (name === 'eligibility') loadEligibilityCriteria();
       if (name === 'ai')          updateAiStats();
       if (name === 'inventory')   renderMovements();
+      if (name === 'scanner')     renderOfflinePanel();
       if (name === 'pending-verifications' || name === 'residents') renderIdVerificationQueue();
       if ((name === 'pending-verifications' || name === 'sms') && isAdmin) { refreshSmsGatewayStatus(); renderSmsLogs(); }
       if (name === 'sms' && isAdmin) { renderSmsBlastEventOptions(); renderSmsBlastAudience(); }
@@ -136,6 +137,8 @@
     $('logoutBtn').addEventListener('click', doLogout);
     $('mobileLogout').addEventListener('click', doLogout);
     window.addEventListener('pagehide', cleanup);
+    if ($('rtOfflineStatus')) $('rtOfflineStatus').addEventListener('click', function () { showSection('scanner'); });
+    if (typeof getEligibilityCriteria === 'function') getEligibilityCriteria().catch(function () {});
 
     onConnectionChange(function (online) {
       var b = $('fbStatus'), t = $('fbStatusTxt');
@@ -487,9 +490,9 @@
         } else {
           badges.forEach(function (b) {
             b.className = 'ba bdu';
-            b.textContent = 'Not Configured (Add OPENSMS_API_KEY in Vercel)';
+            b.textContent = (st && st.available) ? 'Not Configured (OPENSMS_API_KEY missing)' : 'Gateway Status Unavailable';
           });
-          if (specsEl) specsEl.textContent = 'API: opensms.dev/api/v1/messages (OPENSMS_API_KEY missing)';
+          if (specsEl) specsEl.textContent = (st && st.available) ? 'Add OPENSMS_API_KEY in Netlify/Vercel Environment Variables.' : 'API: /api/send-sms unavailable (requires server deployment).';
         }
       }).catch(function () {
         badges.forEach(function (b) {
@@ -845,10 +848,10 @@
             if (msgEl) msgEl.value = '';
           } else if (res && res.status === 'not_configured') {
             stEl.style.color = '#9a6a00';
-            stEl.textContent = 'OpenSMS API key not configured in Vercel (OPENSMS_API_KEY). Logged to SMS history.';
+            stEl.textContent = 'OpenSMS API key not configured on the server (OPENSMS_API_KEY). Logged to SMS history.';
           } else if (res && res.status === 'sent_simulated') {
             stEl.style.color = '#1a6aaa';
-            stEl.textContent = 'Logged in local/test mode (requires Firebase Auth + live Vercel URL to reach OpenSMS).';
+            stEl.textContent = 'Logged in local/test mode (requires Firebase Auth + live Netlify/server API to reach OpenSMS).';
           } else {
             stEl.style.color = '#b3261e';
             stEl.textContent = 'SMS dispatch failed: ' + ((res && res.error) || 'Unknown error');
@@ -1152,6 +1155,7 @@
         case 'ok': var its = (res.items || []).map(function (i) { return esc(i.name) + ' x' + i.qty; }).join(', ');
           var tierTag = (res.multiplier && res.multiplier > 1) ? (' (Tier ' + res.multiplier + 'x)') : '';
           return { type: 'ok', html: 'Distributed to <strong>' + n + '</strong> — ' + esc(res.resident.address) + tierTag + (its ? ' | ' + its : ''), text: 'Distributed to ' + res.resident.name + tierTag };
+        case 'pending-offline': return { type: 'dup', html: '⏳ Distribution for <strong>' + n + '</strong> is saved on this device and is waiting for Firebase synchronization. Do not distribute again until synchronization confirms the result.', text: 'Saved offline. Pending synchronization; do not distribute again yet.' };
         case 'duplicate': return { type: 'dup', html: '⚠️ <strong>' + n + '</strong> already claimed for “' + ev + '”' + (res.claim && res.claim.at ? ' on ' + fmtDate(res.claim.at) : '') + '.', text: res.resident.name + ' already claimed for this event.' };
         case 'revoked':   return { type: 'err', html: '🚫 <strong>' + n + '</strong> has been revoked.', text: 'Resident was revoked.' };
         case 'ineligible':return { type: 'err', html: '⏳ <strong>' + n + '</strong> is not yet approved. Ask an admin to approve first.', text: 'Resident is not approved.' };
@@ -1317,6 +1321,19 @@
         renderSmsBlastAudience();
         return;
       }
+      if (act === 'retryConflict') {
+        if (window.ReliefTrackOffline && typeof window.ReliefTrackOffline.retryConflict === 'function') {
+          run('Retrying queued distribution...', function () { return window.ReliefTrackOffline.retryConflict(id); }, renderOfflinePanel);
+        }
+        return;
+      }
+      if (act === 'dismissConflict') {
+        if (window.ReliefTrackOffline && typeof window.ReliefTrackOffline.dismissConflict === 'function') {
+          if (!confirm('Mark this conflict as reconciled/resolved on paper and remove it from alerts?')) return;
+          window.ReliefTrackOffline.dismissConflict(id).then(renderOfflinePanel);
+        }
+        return;
+      }
     });
     document.addEventListener('change', function (e) {
       var t = e.target;
@@ -1357,7 +1374,69 @@
       setTimeout(function () { bulkBtn.disabled = false; }, 15000);   // never leave the button locked if a request hangs
     });
 
-    // ═══ SCANNER ═══
+    // ═══ SCANNER & OFFLINE SYNC PANEL ═══
+    function renderOfflinePanel() {
+      var off = window.ReliefTrackOffline;
+      if (!off) return;
+      if ($('offDeviceBadge') && typeof off.getDeviceId === 'function') {
+        $('offDeviceBadge').textContent = 'Device: ' + off.getDeviceId();
+      }
+      var p1 = typeof off.getPending === 'function' ? off.getPending() : Promise.resolve([]);
+      var p2 = typeof off.getConflicts === 'function' ? off.getConflicts() : Promise.resolve([]);
+      var p3 = typeof off.getReadinessSummary === 'function' ? off.getReadinessSummary(activeEventId) : Promise.resolve(null);
+      Promise.all([p1, p2, p3]).then(function (arr) {
+        var pending = arr[0] || [], conflicts = arr[1] || [], sum = arr[2];
+        if ($('offPendingBadge')) $('offPendingBadge').textContent = pending.length + ' pending';
+        if ($('offReadinessText') && sum) {
+          $('offReadinessText').innerHTML =
+            (sum.ready ? '✅ <strong>Offline Ready</strong>' : '⚠️ <strong>Not fully cached for active event</strong>') +
+            ' · ' + sum.residentsCount + ' households · ' + sum.inventoryCount + ' inventory items · ' +
+            (activeEventId ? (sum.claimsCached ? 'Active event claims cached' : 'Tap <em>Prepare Offline Cache</em> while online') : 'No active distribution event selected') +
+            (sum.preparedAt ? ' · Prepared ' + esc(fmtDate(sum.preparedAt)) : '');
+        }
+        if ($('offPendingTbody')) {
+          $('offPendingTbody').innerHTML = pending.length ? pending.map(function (item) {
+            var nameTxt = esc(item.residentName || item.kind || 'Queued update');
+            var evtTxt = esc(item.eventTitle || item.path || '');
+            var itemTxt = Array.isArray(item.items) && item.items.length ? item.items.map(function (i) { return esc(i.name) + ' x' + i.qty; }).join(', ') : '—';
+            var stTxt = item.lastError ? '<span class="ba ber">⚠️ ' + esc(item.lastError) + '</span>' : '<span class="ba bpd">⏳ Pending Upload</span>';
+            return '<tr><td><strong>' + nameTxt + '</strong></td><td>' + evtTxt + '<br><small style="color:var(--text-muted);">' + itemTxt + '</small></td><td><small>' + esc(item.deviceId || '') + '<br>' + esc(item.txId || item.id) + '</small></td><td>' + stTxt + '</td></tr>';
+          }).join('') : '<tr class="es"><td colspan="4">No queued offline operations on this device.</td></tr>';
+        }
+        if ($('offConflictWrap') && $('offConflictTbody')) {
+          $('offConflictWrap').style.display = conflicts.length ? '' : 'none';
+          if ($('offConflictCount')) $('offConflictCount').textContent = String(conflicts.length);
+          $('offConflictTbody').innerHTML = conflicts.map(function (c) {
+            var itemTxt = Array.isArray(c.items) && c.items.length ? c.items.map(function (i) { return esc(i.name) + ' x' + i.qty; }).join(', ') : '—';
+            return '<tr><td><strong>' + esc(c.residentName || c.residentId || 'Record') + '</strong></td>' +
+              '<td>' + esc(c.eventTitle || c.eventId || '') + '<br><small style="color:var(--text-muted);">' + itemTxt + '</small></td>' +
+              '<td style="color:#b3261e;font-weight:700;font-size:.74rem;">' + esc(c.reason || c.conflictType || 'Conflict') + '</td>' +
+              '<td><small>' + esc(c.deviceId || '') + '<br>' + esc(c.txId || c.id) + '</small></td>' +
+              '<td>' + actBtn('retryConflict', c.id, '↻ Retry', 'background:#d4eeff;color:#1a6aaa;') + ' ' + actBtn('dismissConflict', c.id, '✓ Reconciled', '', 'dl') + '</td></tr>';
+          }).join('');
+        }
+      }).catch(function () {});
+    }
+    if ($('offPrepareBtn')) {
+      $('offPrepareBtn').addEventListener('click', function () {
+        if (!window.ReliefTrackOffline || typeof window.ReliefTrackOffline.prepareFieldCache !== 'function') return;
+        if (window.ReliefTrackOffline.isOffline()) return alert('Connect to the internet first to download the latest Barangay records before heading offline.');
+        run('Downloading offline field packet...', function () { return window.ReliefTrackOffline.prepareFieldCache(activeEventId); }, function (sum) {
+          renderOfflinePanel();
+          alert('✅ Offline cache ready (' + (sum ? sum.residentsCount : 0) + ' households, ' + (sum ? sum.inventoryCount : 0) + ' inventory items). You can now switch devices/travel offline.');
+        });
+      });
+    }
+    if ($('offSyncNowBtn')) {
+      $('offSyncNowBtn').addEventListener('click', function () {
+        if (!window.ReliefTrackOffline || typeof window.ReliefTrackOffline.sync !== 'function') return;
+        if (window.ReliefTrackOffline.isOffline()) return alert('Still offline. Sync will start automatically once connectivity returns.');
+        run('Syncing offline records...', function () { return window.ReliefTrackOffline.sync(); }, function () { renderOfflinePanel(); });
+      });
+    }
+    window.addEventListener('relieftrack:offline-state', function () { renderOfflinePanel(); });
+    renderOfflinePanel();
+
     function renderScanEventInfo() {
       var wrap = $('invCheckboxes'), badge = $('selItemsBadge'); if (!wrap) return;
       var ev = activeEvent();
@@ -1427,7 +1506,10 @@
       $('sessionBadge').textContent = sessionScans.length + ' scans';
       $('scanTbody').innerHTML = sessionScans.map(function (s, i) {
         var its = s.res.items && s.res.items.length ? s.res.items.map(function (it) { return it.name + ' ×' + it.qty; }).join(', ') : '—';
-        var b = s.res.status === 'ok' ? '<span class="ba bok">✅ Distributed</span>' : s.res.status === 'duplicate' ? '<span class="ba bdu">⚠️ Duplicate</span>' : '<span class="ba ber">⛔ ' + esc(s.res.status) + '</span>';
+        var b = s.res.status === 'ok' ? '<span class="ba bok">✅ Distributed</span>'
+              : s.res.status === 'pending-offline' ? '<span class="ba bpd">⏳ Pending Sync</span>'
+              : s.res.status === 'duplicate' ? '<span class="ba bdu">⚠️ Duplicate</span>'
+              : '<span class="ba ber">⛔ ' + esc(s.res.status) + '</span>';
         return '<tr class="' + (i === 0 ? 'snw' : '') + '"><td>' + (i + 1) + '</td><td><strong>' + esc(s.res.resident.name) + '</strong></td><td>' + esc(s.res.resident.address) + '</td><td style="font-size:.72rem;">' + esc(its) + '</td><td>' + b + '</td><td>' + fmtDate(s.time) + '</td></tr>';
       }).join('');
     }
@@ -1445,7 +1527,7 @@
         $('invEditModal').classList.remove('open'); invEditId = null; if (result && !result.changed.length) alert('No changes to save.');
       });
     });
-    var currentInvFilter = 'all';
+    var currentInvFilter = 'all', invSearch = '';
     var invBtn = $('invAddBtn');
     if (invBtn) invBtn.addEventListener('click', function () {
       var name = $('invName').value.trim(), qty = $('invQty').value;
@@ -1458,6 +1540,9 @@
         $('invName').value = ''; $('invQty').value = '100'; if ($('invExpiry')) $('invExpiry').value = '';
       });
     });
+
+    var invSearchEl = $('invSearch');
+    if (invSearchEl) invSearchEl.addEventListener('input', function (e) { invSearch = e.target.value.toLowerCase().trim(); renderInventory(); });
 
     var INV_FILTERS = ['invFilterAll', 'invFilterLow', 'invFilterExpiring', 'invFilterExpired', 'invFilterGood'];
     INV_FILTERS.forEach(function (fid) {
@@ -1614,7 +1699,13 @@
         filtered = filtered.filter(function (it) { return expiryStatusOf(it).status === currentInvFilter; });
       }
 
-      if (!filtered.length) { tbody.innerHTML = '<tr class="es"><td colspan="9">No inventory items matching filter.</td></tr>'; return; }
+      if (invSearch) {
+        filtered = filtered.filter(function (it) {
+          return [it.name, it.category, it.unit].some(function (v) { return String(v || '').toLowerCase().indexOf(invSearch) !== -1; });
+        });
+      }
+
+      if (!filtered.length) { tbody.innerHTML = '<tr class="es"><td colspan="9">' + (invSearch ? 'No inventory items match "' + esc(invSearch) + '".' : 'No inventory items matching filter.') + '</td></tr>'; return; }
       tbody.innerHTML = filtered.map(function (item, i) {
         var pct = item.totalQty > 0 ? Math.round((item.remainingQty / item.totalQty) * 100) : 0;
         var sc = pct > 50 ? 'bok' : pct > 20 ? 'bdu' : 'ber', sl = pct > 50 ? '[Good]' : pct > 20 ? '[Low]' : '[Critical]';

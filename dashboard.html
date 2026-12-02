@@ -165,8 +165,11 @@
     .code-big { font-size:1.7rem; font-weight:900; letter-spacing:5px; color:var(--g1); text-align:center; margin:10px 0; }
     [hidden] { display:none !important; }
   </style>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1a3a0d">
 </head>
-<body class="db">
+<body class="db"><button type="button" id="rtOfflineStatus" role="status" aria-live="polite" data-state="ONLINE" title="Click to open Field Offline Cache & Sync Queue" style="position:fixed;right:14px;top:12px;z-index:99999;padding:7px 12px;border-radius:20px;background:#1a3a0d;color:#fff;font:700 11px/1.2 Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.18);border:none;cursor:pointer;">ONLINE · 0 pending</button>
+
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></symbol>
 <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.5.3 4 2.4 4 5"/></symbol>
@@ -711,6 +714,42 @@
         </table>
       </div>
     </div>
+
+    <!-- Field Offline Cache, Sync Queue & Multi-Device Conflict Reconciliation -->
+    <div class="pn" id="offFieldPanel" style="margin-top:16px;border:1.5px solid #cfe4be;">
+      <div class="ph" style="background:#f6fbf1;flex-wrap:wrap;gap:8px;">
+        <div>
+          <span class="ptit" style="color:var(--g2);">Offline Field Sync &amp; Multi-Device Queue</span>
+          <span class="pb" id="offDeviceBadge" style="margin-left:8px;background:#eaf2ff;color:#1a5276;">Device: ...</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="tbn" id="offPrepareBtn" style="font-size:.72rem;padding:5px 11px;">⬇ Prepare Offline Cache</button>
+          <button type="button" class="tbn mk" id="offSyncNowBtn" style="font-size:.72rem;padding:5px 11px;">↻ Sync Pending</button>
+          <span class="pb" id="offPendingBadge">0 pending</span>
+        </div>
+      </div>
+      <div id="offReadinessText" style="padding:10px 16px;font-size:.75rem;color:var(--text-muted);border-bottom:1px solid #edf5e0;background:#fcfef9;">
+        Before leaving Barangay Hall, tap <strong>Prepare Offline Cache</strong> while online so households, targets, inventory, and active event claims are stored on this device.
+      </div>
+      <div id="offConflictWrap" style="display:none;background:#fff4f3;border-bottom:1.5px solid #f4b7b2;">
+        <div style="padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:.78rem;font-weight:800;color:#b3261e;">⚠️ Sync Conflicts Requiring Physical Reconciliation (<span id="offConflictCount">0</span>)</span>
+          <span style="font-size:.71rem;color:#7a2e28;">These queued distributions were rejected upon reconnect (e.g. already distributed by another device or out of stock).</span>
+        </div>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Household</th><th>Event &amp; Items</th><th>Conflict Reason</th><th>Device / Tx</th><th>Action</th></tr></thead>
+            <tbody id="offConflictTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Household</th><th>Event &amp; Items</th><th>Device / Tx</th><th>Status</th></tr></thead>
+          <tbody id="offPendingTbody"><tr class="es"><td colspan="4">No queued offline operations on this device.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- ══ INVENTORY ══ -->
@@ -779,6 +818,9 @@
 
     <div class="pn">
       <div class="ph"><span class="ptit">Current Stock Monitoring</span><span class="pb" id="invBadge">0 items</span></div>
+      <div class="sbr" style="flex-wrap:wrap;gap:8px;align-items:center;">
+        <div class="sw"><span class="si" aria-hidden="true"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span><input type="text" class="sf" id="invSearch" placeholder="Search inventory by item, category, or unit..." autocomplete="off" aria-label="Search inventory"/></div>
+      </div>
       <div style="padding:10px 16px;background:#f9fbf8;border-bottom:1px solid #e2ebd8;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <span style="font-size:.72rem;font-weight:700;color:var(--text-muted);">Filter Stock:</span>
         <button type="button" class="tbn mk active" id="invFilterAll" data-inv-filter="all">All Items</button>
@@ -1433,6 +1475,7 @@
 <script src="js/report-pdf.js"></script>
 <script src="js/xlsx-export.js"></script>
 <script src="js/firebase.js"></script>
+<script src="js/offline.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/ai-insights.js"></script>
 </body>

@@ -1462,6 +1462,67 @@ const fillMembers = (p, fsize, seniorIdx) => {
     assert.deepStrictEqual(p.errors, []);
   });
 
+  await t('dashboard: inventory search (#invSearch) and offline distribution pre-cache, queuing & conflict panel UI', async () => {
+    const seed = baseSeed(resMap([
+      mkRes(1, { name: 'Ana StaFe', purok: 'Purok 1', sitio: 'Sitio Oit', eligible: true, idVerified: true, qrToken: 'a'.repeat(32) }),
+      mkRes(2, { name: 'Ben StaFe', purok: 'Purok 1', sitio: 'Sitio Oit', eligible: true, idVerified: true, qrToken: 'b'.repeat(32) })
+    ]), {
+      events: {
+        evt_off: { id: 'evt_off', title: 'Offline Mobile Drop', category: 'distribution', status: 'ongoing', eventDate: '2026-12-03', location: 'Sitio Oit', targetPurok: 'Purok 1', targetSitio: 'Sitio Oit', targetGroup: 'all', items: { inv_rice: { name: 'Rice', unit: 'pack', qty: 1 } } }
+      },
+      inventory: {
+        inv_rice: { id: 'inv_rice', name: 'Rice Pack', category: 'food', totalQty: 10, remainingQty: 10, unit: 'pack' },
+        inv_med: { id: 'inv_med', name: 'Paracetamol', category: 'medicine', totalQty: 10, remainingQty: 10, unit: 'box' }
+      }
+    });
+    const p = await openPage('dashboard.html', ['js/offline.js', 'js/dashboard.js'], { seed, signedIn: { uid: 'uid_staff' } });
+    await wait(300);
+    assert.deepStrictEqual(p.errors, []);
+
+    // Inventory Search (#invSearch) filters rows cleanly
+    p.d.querySelector('.nl[data-section="inventory"]').click();
+    await wait(100);
+    p.d.getElementById('invSearch').value = 'Paracetamol';
+    p.d.getElementById('invSearch').dispatchEvent(new p.w.Event('input'));
+    await wait(50);
+    assert.ok(p.d.getElementById('invTbody').textContent.includes('Paracetamol'));
+    assert.ok(!p.d.getElementById('invTbody').textContent.includes('Rice Pack'));
+    p.d.getElementById('invSearch').value = 'NoSuchItemXYZ';
+    p.d.getElementById('invSearch').dispatchEvent(new p.w.Event('input'));
+    await wait(50);
+    assert.ok(p.d.getElementById('invTbody').textContent.includes('No inventory items match'));
+
+    // Prepare Offline Cache in Scanner tab
+    p.d.querySelector('.nl[data-section="scanner"]').click();
+    await wait(150);
+    p.d.getElementById('offPrepareBtn').click();
+    await wait(250);
+    assert.ok(/Offline Ready/.test(p.d.getElementById('offReadinessText').textContent), p.d.getElementById('offReadinessText').textContent);
+
+    // Drop offline and queue two claims
+    Object.defineProperty(p.w.navigator, 'onLine', { value: false, configurable: true });
+    p.w.ReliefTrackOffline.firebaseConnected = false;
+    p.w.dispatchEvent(new p.w.Event('offline'));
+    const offA = await p.w.claimRelief('evt_off', RID(1));
+    assert.strictEqual(offA.status, 'pending-offline');
+    await wait(150);
+    assert.ok(p.d.getElementById('offPendingTbody').textContent.includes('Ana StaFe'));
+    assert.ok(/1 pending/.test(p.d.getElementById('rtOfflineStatus').textContent));
+
+    // Another device writes Ana StaFe claim before reconnect -> conflict surfaced cleanly
+    p.fb.getData().claims = { evt_off: { [RID(1)]: { residentId: RID(1), eventId: 'evt_off', name: 'Ana StaFe', by: 'Other Team', uid: 'uid_admin', at: Date.now() } } };
+    Object.defineProperty(p.w.navigator, 'onLine', { value: true, configurable: true });
+    p.w.ReliefTrackOffline.firebaseConnected = true;
+    await p.w.ReliefTrackOffline.sync();
+    await wait(250);
+    assert.strictEqual(p.d.getElementById('offConflictWrap').style.display, '');
+    assert.ok(p.d.getElementById('offConflictTbody').textContent.includes('Ana StaFe'));
+    p.d.querySelector('[data-act="dismissConflict"]').click();
+    await wait(200);
+    assert.strictEqual(p.d.getElementById('offConflictWrap').style.display, 'none');
+    assert.deepStrictEqual(p.errors, []);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();
